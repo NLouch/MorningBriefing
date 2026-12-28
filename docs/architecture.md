@@ -1,0 +1,23 @@
+# Architecture
+
+The Morning Brief is a PHP 8.3 application for shared Hostinger hosting. There is no persistent worker, Node runtime, or Redis.
+
+## Request path
+
+`public/index.php` is the front controller. Listener and admin pages are server-rendered. Podcast clients use a secret token path. Long generation work runs only from CLI.
+
+## Private files
+
+The document root must expose only `public/`. `config/`, `storage/`, `vendor/`, `database/`, `bin/` and backups stay outside HTTP.
+
+## Adapters
+
+Live adapters exist for RSS/Atom, Brave Search, OpenAI research/script/image, ElevenLabs, CloudConvert, Transloadit, Met Office and SMTP. Model IDs are configuration, not code. When keys are absent, or `ADAPTER_MODE=fixture`, fixture adapters are used. Fixture output cannot publish a production edition.
+
+## Audio
+
+On-host FFmpeg is not planned. CloudConvert is the primary assembler and Transloadit is the fallback. Assembly is unverified until a real test job is approved and run.
+
+## Publication
+
+Automatic publication is disabled. This first slice does not create a finished episode.

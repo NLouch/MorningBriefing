@@ -1,0 +1,625 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MorningBrief\Application;
+
+use MorningBrief\Http\Request;
+use MorningBrief\Http\Response;
+use MorningBrief\Http\View;
+use MorningBrief\Infrastructure\Adapters\AdapterFactory;
+use MorningBrief\Infrastructure\Clock;
+use MorningBrief\Infrastructure\Database;
+use MorningBrief\Infrastructure\FileStore;
+use MorningBrief\Infrastructure\Logger;
+use MorningBrief\Infrastructure\Uuid;
+
+final class App
+{
+    public Database $db;
+    public SettingsService $settings;
+    public AuthService $auth;
+    public Audit $audit;
+    public SchedulerService $scheduler;
+    public WorkerService $worker;
+    public HealthService $health;
+    public BackupService $backup;
+    public FeedService $feed;
+    public CleanupService $cleanup;
+    public AdapterFactory $adapters;
+    public FileStore $store;
+    public Logger $logger;
+    public View $view;
+    public Clock $clock;
+
+    /** @param array<string, mixed> $config */
+    public function __construct(public readonly array $config)
+    {
+        date_default_timezone_set('UTC');
+        $this->clock = new Clock();
+        $this->db = new Database($config['db']['dsn'], $config['db']['user'], $config['db']['password']);
+        $defaults = require $config['root'] . '/config/defaults.php';
+        $this->settings = new SettingsService($this->db, $defaults);
+        $this->auth = new AuthService(
+            $this->db,
+            (int) $config['security']['password_min'],
+            (int) $config['security']['login_max_attempts'],
+            (int) $config['security']['login_window_seconds'],
+            (int) $config['session']['idle_seconds'],
+            (int) $config['session']['absolute_seconds'],
+        );
+        $this->audit = new Audit($this->db);
+        $this->store = new FileStore($config['paths']['storage']);
+        $this->logger = new Logger($config['paths']['storage'] . '/logs');
+        $this->adapters = new AdapterFactory($config);
+        $this->scheduler = new SchedulerService($this->db, $this->settings, $this->clock);
+        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger);
+        $this->health = new HealthService($config, $this->db, $this->store, $this->adapters);
+        $this->backup = new BackupService($this->db, $this->store, (string) $config['backup']['encryption_key']);
+        $this->feed = new FeedService($this->db, (string) $config['url']);
+        $this->cleanup = new CleanupService($this->store);
+        $this->view = new View($config['paths']['views'], (string) $config['base_path']);
+        $this->settings->seedIfEmpty();
+    }
+
+    public function handle(Request $request): Response
+    {
+        $response = $this->dispatch($request);
+        return $this->withSecurityHeaders($response);
+    }
+
+    private function dispatch(Request $request): Response
+    {
+        $path = $request->path;
+        $method = $request->method === 'HEAD' ? 'GET' : $request->method;
+
+        if ($path === '/login' && $method === 'GET') {
+            return $this->loginForm($request);
+        }
+        if ($path === '/login' && $request->method === 'POST') {
+            return $this->login($request);
+        }
+        if ($path === '/logout' && $request->method === 'POST') {
+            return $this->logout($request);
+        }
+
+        if (preg_match('#^/podcast/([^/]+)/feed\.xml$#', $path, $m)) {
+            return $this->podcastFeed($request, $m[1]);
+        }
+        if (preg_match('#^/podcast/([^/]+)/media/([^/]+)/([^/]+)$#', $path, $m)) {
+            return $this->podcastMedia($request, $m[1], $m[2], $m[3]);
+        }
+
+        $user = $this->currentUser($request);
+        if ($user === null) {
+            if ($request->wantsJson()) {
+                return Response::json(['error' => ['code' => 'unauthenticated', 'message' => 'Sign in required.', 'correlation_id' => Uuid::v4()]], 401);
+            }
+            return Response::redirect($this->url('/login?next=' . rawurlencode($path)));
+        }
+
+        if ($this->needsCsrf($request) && !$this->csrfOk($request)) {
+            return Response::html($this->view->render('error', ['title' => 'Request rejected', 'message' => 'The form token was missing or stale.']), 419);
+        }
+
+        return $this->authenticated($request, $user);
+    }
+
+    /** @param array<string, mixed> $user */
+    private function authenticated(Request $request, array $user): Response
+    {
+        $path = $request->path;
+        $method = $request->method === 'HEAD' ? 'GET' : $request->method;
+        $csrf = $this->csrfToken($request);
+
+        if ($path === '/' && $method === 'GET') {
+            return Response::html($this->view->render('listener/today', $this->listenerData($user, $csrf, 'today')));
+        }
+        if ($path === '/episodes' && $method === 'GET') {
+            $episodes = $this->publishedEpisodes($request->query);
+            return Response::html($this->view->render('listener/archive', $this->listenerData($user, $csrf, 'archive') + ['episodes' => $episodes, 'filters' => $request->query]));
+        }
+        if (preg_match('#^/episodes/([0-9a-f-]{36})$#', $path, $m) && $method === 'GET') {
+            $episode = $this->episodeByPublicId($m[1]);
+            if ($episode === null) {
+                return Response::html($this->view->render('error', ['title' => 'Episode not found', 'message' => 'That episode is not available.']), 404);
+            }
+            return Response::html($this->view->render('listener/episode', $this->listenerData($user, $csrf, 'archive') + ['episode' => $episode]));
+        }
+        if ($path === '/stories' && $method === 'GET') {
+            $stories = $this->db->pdo()->query("SELECT s.* FROM stories s WHERE s.last_reported_at IS NOT NULL ORDER BY s.last_reported_at DESC")->fetchAll();
+            return Response::html($this->view->render('listener/stories', $this->listenerData($user, $csrf, 'stories') + ['stories' => $stories]));
+        }
+        if ($path === '/feed' && $method === 'GET') {
+            return Response::html($this->view->render('listener/feed', $this->listenerData($user, $csrf, 'feed') + ['token' => $this->feed->activeTokenMeta()]));
+        }
+        if ($path === '/api/episodes/' && false) {
+        }
+        if (preg_match('#^/api/episodes/([0-9a-f-]{36})/progress$#', $path, $m) && $request->method === 'POST') {
+            return $this->saveProgress($user, $m[1], $request);
+        }
+        if (preg_match('#^/api/stories/([0-9a-f-]{36})/feedback$#', $path, $m) && $request->method === 'POST') {
+            return $this->saveFeedback($user, $m[1], $request);
+        }
+
+        if (str_starts_with($path, '/admin')) {
+            return $this->admin($request, $user, $csrf);
+        }
+
+        return Response::html($this->view->render('error', ['title' => 'Not found', 'message' => 'That page does not exist.']), 404);
+    }
+
+    /** @param array<string, mixed> $user */
+    private function admin(Request $request, array $user, string $csrf): Response
+    {
+        $path = $request->path;
+        $method = $request->method === 'HEAD' ? 'GET' : $request->method;
+        $data = $this->adminData($user, $csrf);
+
+        if ($path === '/admin' && $method === 'GET') {
+            return Response::html($this->view->render('admin/dashboard', $data + $this->dashboard(), 'admin_layout'));
+        }
+        if ($path === '/admin/runs' && $method === 'GET') {
+            $runs = $this->db->pdo()->query('SELECT r.*, e.local_date, e.edition_type FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 50')->fetchAll();
+            return Response::html($this->view->render('admin/runs', $data + ['runs' => $runs], 'admin_layout'));
+        }
+        if (preg_match('#^/admin/runs/([0-9a-f-]{36})$#', $path, $m) && $method === 'GET') {
+            $run = $this->runByPublicId($m[1]);
+            if ($run === null) {
+                return Response::html($this->view->render('error', ['title' => 'Run not found', 'message' => 'That run does not exist.']), 404);
+            }
+            $stages = $this->db->pdo()->prepare('SELECT * FROM stage_runs WHERE run_id = ? ORDER BY id');
+            $stages->execute([$run['id']]);
+            return Response::html($this->view->render('admin/run', $data + ['run' => $run, 'stages' => $stages->fetchAll()], 'admin_layout'));
+        }
+        if ($path === '/admin/runs' && $request->method === 'POST') {
+            return $this->createRun($user);
+        }
+        if ($path === '/admin/editor' && $method === 'GET') {
+            $run = $this->db->pdo()->query('SELECT * FROM runs ORDER BY id DESC LIMIT 1')->fetch() ?: null;
+            return Response::html($this->view->render('admin/editor', $data + ['run' => $run], 'admin_layout'));
+        }
+        if ($path === '/admin/episodes' && $method === 'GET') {
+            $episodes = $this->db->pdo()->query('SELECT * FROM episodes ORDER BY id DESC')->fetchAll();
+            return Response::html($this->view->render('admin/episodes', $data + ['episodes' => $episodes], 'admin_layout'));
+        }
+        if ($path === '/admin/story-memory' && $method === 'GET') {
+            $stories = $this->db->pdo()->query('SELECT * FROM stories ORDER BY last_seen_at DESC')->fetchAll();
+            return Response::html($this->view->render('admin/stories', $data + ['stories' => $stories], 'admin_layout'));
+        }
+        if ($path === '/admin/topics') {
+            if ($request->method === 'POST') {
+                return $this->saveTopic($request, $user);
+            }
+            return Response::html($this->view->render('admin/topics', $data + ['topics' => $this->settings->topics()], 'admin_layout'));
+        }
+        if ($path === '/admin/sources') {
+            if ($request->method === 'POST') {
+                return $this->saveSource($request, $user);
+            }
+            return Response::html($this->view->render('admin/sources', $data + ['sources' => $this->settings->sources()], 'admin_layout'));
+        }
+        if ($path === '/admin/exclusions') {
+            if ($request->method === 'POST') {
+                return $this->saveExclusion($request, $user);
+            }
+            return Response::html($this->view->render('admin/exclusions', $data + ['rules' => $this->settings->exclusions()], 'admin_layout'));
+        }
+        if ($path === '/admin/schedule' && $method === 'GET') {
+            return Response::html($this->view->render('admin/schedule', $data + ['schedule' => $this->settings->schedule()], 'admin_layout'));
+        }
+        if ($path === '/admin/branding' && $method === 'GET') {
+            return Response::html($this->view->render('admin/branding', $data + ['programme' => $this->settings->get('programme')], 'admin_layout'));
+        }
+        if ($path === '/admin/format' && $method === 'GET') {
+            return Response::html($this->view->render('admin/format', $data + ['format' => $this->settings->get('format')], 'admin_layout'));
+        }
+        if ($path === '/admin/providers' && $method === 'GET') {
+            return Response::html($this->view->render('admin/providers', $data + ['adapters' => $this->adapters->status()], 'admin_layout'));
+        }
+        if ($path === '/admin/budgets' && $method === 'GET') {
+            $budgets = $this->db->pdo()->query('SELECT * FROM budgets')->fetchAll();
+            $ledger = $this->db->pdo()->query('SELECT * FROM cost_ledger ORDER BY id DESC LIMIT 50')->fetchAll();
+            return Response::html($this->view->render('admin/budgets', $data + ['budgets' => $budgets, 'ledger' => $ledger], 'admin_layout'));
+        }
+        if ($path === '/admin/voices' && $method === 'GET') {
+            $voices = $this->db->pdo()->query('SELECT * FROM voices')->fetchAll();
+            return Response::html($this->view->render('admin/voices', $data + ['voices' => $voices], 'admin_layout'));
+        }
+        if ($path === '/admin/pronunciation' && $method === 'GET') {
+            $rules = $this->db->pdo()->query('SELECT * FROM pronunciation_rules')->fetchAll();
+            return Response::html($this->view->render('admin/pronunciation', $data + ['rules' => $rules], 'admin_layout'));
+        }
+        if ($path === '/admin/feed') {
+            $issued = null;
+            if ($request->method === 'POST') {
+                $issued = $this->feed->issue();
+                $this->audit->record((int) $user['id'], 'feed.rotate', 'feed', null, ['issued' => true]);
+            }
+            return Response::html($this->view->render('admin/feed', $data + ['token' => $this->feed->activeTokenMeta(), 'issued' => $issued], 'admin_layout'));
+        }
+        if ($path === '/admin/health' && $method === 'GET') {
+            return Response::html($this->view->render('admin/health', $data + ['health' => $this->health->check()], 'admin_layout'));
+        }
+        if ($path === '/admin/backups') {
+            $created = null;
+            $error = null;
+            if ($request->method === 'POST') {
+                try {
+                    $created = $this->backup->create();
+                } catch (\Throwable $e) {
+                    $error = $e->getMessage();
+                }
+            }
+            return Response::html($this->view->render('admin/backups', $data + ['backups' => $this->backup->list(), 'created' => $created, 'error' => $error], 'admin_layout'));
+        }
+        if ($path === '/admin/audit' && $method === 'GET') {
+            $events = $this->db->pdo()->query('SELECT * FROM audit_events ORDER BY id DESC LIMIT 100')->fetchAll();
+            return Response::html($this->view->render('admin/audit', $data + ['events' => $events], 'admin_layout'));
+        }
+        if ($path === '/admin/notifications' && $method === 'GET') {
+            return Response::html($this->view->render('admin/notifications', $data, 'admin_layout'));
+        }
+        if ($path === '/admin/feedback' && $method === 'GET') {
+            $rows = $this->db->pdo()->query('SELECT * FROM feedback ORDER BY id DESC LIMIT 100')->fetchAll();
+            return Response::html($this->view->render('admin/feedback', $data + ['rows' => $rows], 'admin_layout'));
+        }
+        if ($path === '/admin/costs' && $method === 'GET') {
+            return Response::redirect($this->url('/admin/budgets'));
+        }
+        if (preg_match('#^/api/admin/runs/([0-9a-f-]{36})/status$#', $path, $m) && $method === 'GET') {
+            $run = $this->runByPublicId($m[1]);
+            if ($run === null) {
+                return Response::json(['error' => ['code' => 'not_found', 'message' => 'Run not found.']], 404);
+            }
+            return Response::json(['data' => ['state' => $run['state'], 'stage' => $run['current_stage'], 'deadline' => $run['deadline_at']], 'meta' => []]);
+        }
+
+        return Response::html($this->view->render('error', ['title' => 'Not found', 'message' => 'That admin page does not exist.']), 404);
+    }
+
+    private function loginForm(Request $request): Response
+    {
+        if ($this->currentUser($request)) {
+            return Response::redirect($this->url('/'));
+        }
+        $setup = !$this->auth->ownerExists();
+        return Response::html($this->view->render('auth/login', [
+            'title' => 'Sign in',
+            'setup' => $setup,
+            'error' => null,
+            'csrf' => $this->csrfToken($request, true),
+            'next' => (string) ($request->query['next'] ?? '/'),
+        ], 'auth_layout'));
+    }
+
+    private function login(Request $request): Response
+    {
+        if (!$this->csrfOk($request)) {
+            return Response::html('Invalid form token', 419);
+        }
+        if (!$this->auth->ownerExists()) {
+            return Response::html($this->view->render('auth/login', [
+                'title' => 'Sign in',
+                'setup' => true,
+                'error' => 'Create the owner account with php bin/setup-owner.php before signing in.',
+                'csrf' => $this->csrfToken($request, true),
+                'next' => '/',
+            ], 'auth_layout'), 403);
+        }
+        $user = $this->auth->attempt((string) ($request->post['username'] ?? ''), (string) ($request->post['password'] ?? ''), $request->ip());
+        if ($user === null) {
+            return Response::html($this->view->render('auth/login', [
+                'title' => 'Sign in',
+                'setup' => false,
+                'error' => 'Those details were not recognised.',
+                'csrf' => $this->csrfToken($request, true),
+                'next' => (string) ($request->post['next'] ?? '/'),
+            ], 'auth_layout'), 401);
+        }
+        $token = $this->auth->issueSession((int) $user['id']);
+        $this->setSessionCookie($token);
+        $next = (string) ($request->post['next'] ?? '/');
+        if ($next === '' || !str_starts_with($next, '/')) {
+            $next = '/';
+        }
+        $this->audit->record((int) $user['id'], 'auth.login');
+        return Response::redirect($this->url($next));
+    }
+
+    private function logout(Request $request): Response
+    {
+        $token = $request->cookies[$this->config['session']['name']] ?? null;
+        $this->auth->revoke(is_string($token) ? $token : null);
+        $this->clearSessionCookie();
+        return Response::redirect($this->url('/login'));
+    }
+
+    private function podcastFeed(Request $request, string $token): Response
+    {
+        if (!$this->feed->tokenValid($token)) {
+            return Response::text('Not found', 'text/plain; charset=utf-8', 404);
+        }
+        $xml = $this->feed->rss($token);
+        return new Response(200, $request->method === 'HEAD' ? '' : $xml, [
+            'Content-Type' => 'application/rss+xml; charset=utf-8',
+            'Cache-Control' => 'private, max-age=60',
+            'X-Robots-Tag' => 'noindex, nofollow',
+        ]);
+    }
+
+    private function podcastMedia(Request $request, string $token, string $uuid, string $kind): Response
+    {
+        if (!$this->feed->tokenValid($token) || !Uuid::isValid($uuid)) {
+            return Response::text('Not found', 'text/plain; charset=utf-8', 404);
+        }
+        $episode = $this->episodeByPublicId($uuid);
+        if ($episode === null || $episode['status'] !== 'published') {
+            return Response::text('Not found', 'text/plain; charset=utf-8', 404);
+        }
+        return Response::text('Not found', 'text/plain; charset=utf-8', 404);
+    }
+
+    /** @param array<string, mixed> $user */
+    private function saveProgress(array $user, string $uuid, Request $request): Response
+    {
+        $episode = $this->episodeByPublicId($uuid);
+        if ($episode === null) {
+            return Response::json(['error' => ['code' => 'not_found', 'message' => 'Episode not found.']], 404);
+        }
+        $position = max(0, (int) ($request->post['position_ms'] ?? 0));
+        $duration = (int) ($episode['duration_ms'] ?? 0);
+        if ($duration > 0) {
+            $position = min($position, $duration);
+        }
+        $stmt = $this->db->pdo()->prepare(
+            'INSERT INTO playback_progress (user_id, episode_id, position_ms, completed, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE position_ms = VALUES(position_ms), completed = VALUES(completed), updated_at = VALUES(updated_at)'
+        );
+        $stmt->execute([(int) $user['id'], (int) $episode['id'], $position, !empty($request->post['completed']) ? 1 : 0, $this->db->now()]);
+        return Response::json(['data' => ['position_ms' => $position], 'meta' => []]);
+    }
+
+    /** @param array<string, mixed> $user */
+    private function saveFeedback(array $user, string $uuid, Request $request): Response
+    {
+        $stmt = $this->db->pdo()->prepare('SELECT id FROM stories WHERE public_id = ?');
+        $stmt->execute([$uuid]);
+        $storyId = $stmt->fetchColumn();
+        if ($storyId === false) {
+            return Response::json(['error' => ['code' => 'not_found', 'message' => 'Story not found.']], 404);
+        }
+        $dimension = (string) ($request->post['dimension'] ?? '');
+        $value = (string) ($request->post['value'] ?? '');
+        if (!in_array($dimension, ['interest', 'novelty', 'depth'], true)) {
+            return Response::json(['error' => ['code' => 'invalid', 'message' => 'Unknown feedback dimension.']], 422);
+        }
+        $this->db->pdo()->prepare('UPDATE feedback SET active = 0, updated_at = ? WHERE user_id = ? AND story_id = ? AND dimension = ? AND active = 1')
+            ->execute([$this->db->now(), $user['id'], $storyId, $dimension]);
+        if ($value !== '' && $value !== 'undo') {
+            $this->db->pdo()->prepare('INSERT INTO feedback (user_id, story_id, dimension, value, note, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
+                ->execute([$user['id'], $storyId, $dimension, $value, $request->post['note'] ?? null, $this->db->now(), $this->db->now()]);
+        }
+        return Response::json(['data' => ['dimension' => $dimension, 'value' => $value], 'meta' => []]);
+    }
+
+    /** @param array<string, mixed> $user */
+    private function createRun(array $user): Response
+    {
+        $schedule = $this->settings->schedule();
+        if ($schedule === null) {
+            return Response::redirect($this->url('/admin/runs'));
+        }
+        $localDate = $this->clock->nowIn((string) $schedule['timezone'])->format('Y-m-d');
+        $this->scheduler->enqueueStandard((int) $schedule['id'], $localDate, $schedule, 'review');
+        $this->audit->record((int) $user['id'], 'run.create', 'run', $localDate, ['mode' => 'review']);
+        return Response::redirect($this->url('/admin/runs'));
+    }
+
+    /** @param array<string, mixed> $user */
+    private function saveTopic(Request $request, array $user): Response
+    {
+        $id = (int) ($request->post['id'] ?? 0);
+        $enabled = !empty($request->post['enabled']) ? 1 : 0;
+        $this->db->pdo()->prepare('UPDATE topics SET enabled = ?, updated_at = ? WHERE id = ?')->execute([$enabled, $this->db->now(), $id]);
+        $this->audit->record((int) $user['id'], 'topic.update', 'topic', (string) $id, ['enabled' => $enabled]);
+        return Response::redirect($this->url('/admin/topics'));
+    }
+
+    /** @param array<string, mixed> $user */
+    private function saveSource(Request $request, array $user): Response
+    {
+        $url = trim((string) ($request->post['url'] ?? ''));
+        if ($url !== '') {
+            try {
+                (new \MorningBrief\Domain\Security\SsrfGuard())->assertPublicHttpUrl($url);
+                $canonical = (new \MorningBrief\Domain\Editorial\CanonicalUrl())->normalise($url);
+                $host = parse_url($canonical, PHP_URL_HOST) ?: '';
+                $now = $this->db->now();
+                $this->db->pdo()->prepare(
+                    'INSERT INTO sources (normalized_url, source_type, host, publisher, enabled, health, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, 0, ?, ?, ?)'
+                )->execute([$canonical, 'rss', $host, $host, 'unknown', $now, $now]);
+                $this->audit->record((int) $user['id'], 'source.add', 'source', $host, []);
+            } catch (\Throwable) {
+                // Invalid URLs are ignored here; the form re-renders the current list.
+            }
+        }
+        if (!empty($request->post['toggle_id'])) {
+            $id = (int) $request->post['toggle_id'];
+            $this->db->pdo()->prepare('UPDATE sources SET enabled = 1 - enabled, updated_at = ? WHERE id = ?')->execute([$this->db->now(), $id]);
+        }
+        return Response::redirect($this->url('/admin/sources'));
+    }
+
+    /** @param array<string, mixed> $user */
+    private function saveExclusion(Request $request, array $user): Response
+    {
+        $pattern = trim((string) ($request->post['pattern'] ?? ''));
+        if ($pattern !== '') {
+            $now = $this->db->now();
+            $this->db->pdo()->prepare('INSERT INTO exclusion_rules (scope, pattern, match_type, reason, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)')
+                ->execute(['phrase', $pattern, 'phrase', 'Added in admin', $now, $now]);
+            $this->audit->record((int) $user['id'], 'exclusion.add', 'exclusion', $pattern, []);
+        }
+        return Response::redirect($this->url('/admin/exclusions'));
+    }
+
+    /** @return array<string, mixed> */
+    private function listenerData(array $user, string $csrf, string $nav): array
+    {
+        $latest = $this->db->pdo()->query("SELECT * FROM episodes WHERE status = 'published' ORDER BY published_at DESC LIMIT 1")->fetch() ?: null;
+        $run = $this->db->pdo()->query('SELECT * FROM runs ORDER BY id DESC LIMIT 1')->fetch() ?: null;
+        $recent = $this->db->pdo()->query("SELECT * FROM episodes WHERE status = 'published' ORDER BY published_at DESC LIMIT 6")->fetchAll();
+        return [
+            'title' => 'The Morning Brief',
+            'user' => $user,
+            'csrf' => $csrf,
+            'nav' => $nav,
+            'latest' => $latest,
+            'run' => $run,
+            'recent' => $recent,
+            'programme' => $this->settings->get('programme'),
+            'demo' => in_array($this->config['mode'], ['demo', 'test'], true),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function adminData(array $user, string $csrf): array
+    {
+        return [
+            'title' => 'Newsroom',
+            'user' => $user,
+            'csrf' => $csrf,
+            'programme' => $this->settings->get('programme'),
+            'demo' => in_array($this->config['mode'], ['demo', 'test'], true) || ($this->config['adapter_mode'] ?? '') === 'fixture',
+            'now_local' => $this->clock->nowIn('Europe/London')->format('D j M Y H:i'),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function dashboard(): array
+    {
+        $run = $this->db->pdo()->query('SELECT r.*, e.local_date, e.target_at FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 1')->fetch() ?: null;
+        $published = (int) $this->db->pdo()->query("SELECT COUNT(*) FROM episodes WHERE status = 'published'")->fetchColumn();
+        $spend = (int) $this->db->pdo()->query("SELECT COALESCE(SUM(gbp_micros),0) FROM cost_ledger WHERE entry_type = 'settle'")->fetchColumn();
+        $schedule = $this->settings->schedule();
+        return [
+            'run' => $run,
+            'published_count' => $published,
+            'spend_micros' => $spend,
+            'schedule' => $schedule,
+            'adapters' => $this->adapters->status(),
+        ];
+    }
+
+    /** @param array<string, mixed> $query @return list<array<string, mixed>> */
+    private function publishedEpisodes(array $query): array
+    {
+        $sql = "SELECT * FROM episodes WHERE status = 'published'";
+        $params = [];
+        if (!empty($query['q'])) {
+            $sql .= ' AND (title LIKE ? OR summary LIKE ?)';
+            $like = '%' . $query['q'] . '%';
+            $params[] = $like;
+            $params[] = $like;
+        }
+        $sql .= ' ORDER BY published_at DESC LIMIT 50';
+        $stmt = $this->db->pdo()->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll();
+    }
+
+    /** @return array<string, mixed>|null */
+    private function episodeByPublicId(string $uuid): ?array
+    {
+        if (!Uuid::isValid($uuid)) {
+            return null;
+        }
+        $stmt = $this->db->pdo()->prepare('SELECT * FROM episodes WHERE public_id = ?');
+        $stmt->execute([$uuid]);
+        $row = $stmt->fetch();
+        return $row === false ? null : $row;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function runByPublicId(string $uuid): ?array
+    {
+        $stmt = $this->db->pdo()->prepare('SELECT r.*, e.local_date, e.edition_type FROM runs r JOIN editions e ON e.id = r.edition_id WHERE r.public_id = ?');
+        $stmt->execute([$uuid]);
+        $row = $stmt->fetch();
+        return $row === false ? null : $row;
+    }
+
+    private function currentUser(Request $request): ?array
+    {
+        $token = $request->cookies[$this->config['session']['name']] ?? null;
+        return $this->auth->userForSession(is_string($token) ? $token : null);
+    }
+
+    private function needsCsrf(Request $request): bool
+    {
+        return in_array($request->method, ['POST', 'PATCH', 'PUT', 'DELETE'], true);
+    }
+
+    private function csrfToken(Request $request, bool $issue = false): string
+    {
+        $cookie = $request->cookies['mb_csrf'] ?? '';
+        if ($issue || !is_string($cookie) || strlen($cookie) < 32) {
+            $cookie = bin2hex(random_bytes(32));
+            $this->setCookie('mb_csrf', $cookie, false);
+        }
+        return hash_hmac('sha256', $cookie, (string) $this->config['key']);
+    }
+
+    private function csrfOk(Request $request): bool
+    {
+        $cookie = $request->cookies['mb_csrf'] ?? '';
+        $sent = (string) ($request->post['_csrf'] ?? $request->header('X-CSRF-Token') ?? '');
+        if (!is_string($cookie) || $cookie === '' || $sent === '') {
+            return false;
+        }
+        $expected = hash_hmac('sha256', $cookie, (string) $this->config['key']);
+        return hash_equals($expected, $sent);
+    }
+
+    private function setSessionCookie(string $token): void
+    {
+        $this->setCookie((string) $this->config['session']['name'], $token, true);
+    }
+
+    private function clearSessionCookie(): void
+    {
+        $this->setCookie((string) $this->config['session']['name'], '', true, time() - 3600);
+    }
+
+    private function setCookie(string $name, string $value, bool $httpOnly, ?int $expires = null): void
+    {
+        $secure = str_starts_with((string) $this->config['url'], 'https://');
+        setcookie($name, $value, [
+            'expires' => $expires ?? 0,
+            'path' => $this->config['base_path'] !== '' ? $this->config['base_path'] . '/' : '/',
+            'secure' => $secure,
+            'httponly' => $httpOnly,
+            'samesite' => 'Lax',
+        ]);
+    }
+
+    private function url(string $path): string
+    {
+        return ($this->config['base_path'] ?? '') . $path;
+    }
+
+    private function withSecurityHeaders(Response $response): Response
+    {
+        $headers = $response->headers + [
+            'X-Content-Type-Options' => 'nosniff',
+            'X-Frame-Options' => 'DENY',
+            'Referrer-Policy' => 'no-referrer',
+            'Content-Security-Policy' => "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+            'Permissions-Policy' => 'geolocation=(), microphone=(), camera=()',
+        ];
+        return new Response($response->status, $response->body, $headers, $response->file);
+    }
+}

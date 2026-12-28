@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Fixture desk</title>
+    <item>
+      <title>Fixture council opens new library wing</title>
+      <link>https://news.example.test/library</link>
+      <description>Synthetic fixture item for tests. Not real news.</description>
+      <pubDate>Sun, 27 Dec 2026 08:00:00 GMT</pubDate>
+      <guid>fixture-library</guid>
+    </item>
+    <item>
+      <title>Fixture rail timetable consultation opens</title>
+      <link>https://news.example.test/rail?utm_source=feed</link>
+      <description>Synthetic fixture item for tests. Not real news.</description>
+      <pubDate>Sun, 27 Dec 2026 09:00:00 GMT</pubDate>
+      <guid>fixture-rail</guid>
+    </item>
+  </channel>
+</rss>

@@ -1,0 +1,99 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MorningBrief\Http;
+
+final class Response
+{
+    /** @param array<string, string> $headers */
+    public function __construct(
+        public readonly int $status,
+        public readonly string $body,
+        public readonly array $headers = [],
+        public readonly ?string $file = null,
+    ) {
+    }
+
+    public static function html(string $body, int $status = 200): self
+    {
+        return new self($status, $body, ['Content-Type' => 'text/html; charset=utf-8']);
+    }
+
+    /** @param array<string, mixed> $payload */
+    public static function json(array $payload, int $status = 200): self
+    {
+        return new self($status, json_encode($payload, JSON_UNESCAPED_SLASHES) ?: '{}', ['Content-Type' => 'application/json; charset=utf-8']);
+    }
+
+    public static function redirect(string $location, int $status = 303): self
+    {
+        return new self($status, '', ['Location' => $location]);
+    }
+
+    public static function text(string $body, string $type, int $status = 200): self
+    {
+        return new self($status, $body, ['Content-Type' => $type]);
+    }
+
+    public function send(): void
+    {
+        http_response_code($this->status);
+        foreach ($this->headers as $name => $value) {
+            header($name . ': ' . $value);
+        }
+        if ($this->file !== null) {
+            $this->sendFile();
+            return;
+        }
+        echo $this->body;
+    }
+
+    private function sendFile(): void
+    {
+        $path = $this->file;
+        if ($path === null || !is_file($path)) {
+            http_response_code(404);
+            return;
+        }
+        $size = filesize($path) ?: 0;
+        header('Accept-Ranges: bytes');
+        header('Content-Length: ' . $size);
+        $range = $_SERVER['HTTP_RANGE'] ?? null;
+        if (!is_string($range) || !preg_match('/bytes=(\d*)-(\d*)/', $range, $m)) {
+            if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'HEAD') {
+                readfile($path);
+            }
+            return;
+        }
+        $start = $m[1] === '' ? 0 : (int) $m[1];
+        $end = $m[2] === '' ? $size - 1 : (int) $m[2];
+        if ($start > $end || $start >= $size) {
+            http_response_code(416);
+            header('Content-Range: bytes */' . $size);
+            return;
+        }
+        $end = min($end, $size - 1);
+        http_response_code(206);
+        header('Content-Range: bytes ' . $start . '-' . $end . '/' . $size);
+        header('Content-Length: ' . ($end - $start + 1));
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') {
+            return;
+        }
+        $fh = fopen($path, 'rb');
+        if ($fh === false) {
+            return;
+        }
+        fseek($fh, $start);
+        $remaining = $end - $start + 1;
+        while ($remaining > 0 && !feof($fh)) {
+            $chunk = fread($fh, min(8192, $remaining));
+            if ($chunk === false) {
+                break;
+            }
+            echo $chunk;
+            $remaining -= strlen($chunk);
+        }
+        fclose($fh);
+    }
+}
