@@ -40,6 +40,8 @@ The app targets PHP 8.3+. The live plan currently reports PHP 8.2.37. Do not cha
 
 The staging deploy runs `bin/scheduler.php` and `bin/worker.php --max-seconds=120` once, then writes `storage/worker-once.stamp` in the private staging folder so later deploys skip that pass. A later deploy can run `bin/scheduler.php --ignore-time` once, so today's edition is created before 04:30 Europe/London, then writes `storage/worker-now.stamp`. One further deploy pass requeues runs that stopped at blocked research, runs the worker once, and writes `storage/worker-research.stamp`. None of these passes installs a recurring cron. The ordinary scheduler still waits until 04:30.
 
+Until cron is installed, the staging dashboard button **Run worker now** runs one scheduler tick and one worker pass of up to 20 seconds. It does not install cron.
+
 Cron, when installed later:
 
 - every 5 minutes: `php bin/scheduler.php` then `php bin/worker.php --max-seconds=120`

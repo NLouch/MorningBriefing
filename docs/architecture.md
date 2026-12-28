@@ -4,7 +4,7 @@ The Morning Brief is a PHP 8.3 application for shared Hostinger hosting. There i
 
 ## Request path
 
-`public/index.php` is the front controller. Listener and admin pages are server-rendered. Podcast clients use a secret token path. Long generation work runs only from CLI.
+`public/index.php` is the front controller. Listener and admin pages are server-rendered. Podcast clients use a secret token path. The intended generation path is CLI cron. Until cron is installed, the signed-in dashboard can run one short scheduler and worker pass.
 
 ## Private files
 
