@@ -65,9 +65,13 @@ final class IngestAndSelectTest extends TestCase
         $run->execute([$created['public_id']]);
         $row = $run->fetch();
         $this->assertNotSame('published', $row['state']);
-        $this->assertSame('synthesise', $row['current_stage']);
+        $this->assertSame('assemble', $row['current_stage']);
         $scripts = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM scripts WHERE run_id = ' . (int) $row['id'])->fetchColumn();
         $this->assertSame(1, $scripts);
+        $clips = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM segments s JOIN scripts sc ON sc.id = s.script_id WHERE sc.run_id = ' . (int) $row['id'] . ' AND s.clip_artifact_id IS NOT NULL')->fetchColumn();
+        $segments = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM segments s JOIN scripts sc ON sc.id = s.script_id WHERE sc.run_id = ' . (int) $row['id'])->fetchColumn();
+        $this->assertGreaterThan(0, $clips);
+        $this->assertSame($segments, $clips);
         $segment = (string) $this->app->db->pdo()->query('SELECT display_text FROM segments s JOIN scripts sc ON sc.id = s.script_id WHERE sc.run_id = ' . (int) $row['id'] . ' AND s.claim_ids_json IS NOT NULL AND s.claim_ids_json <> \'[]\' ORDER BY s.id LIMIT 1')->fetchColumn();
         $this->assertStringContainsString('According to the stored fixture claim:', $segment);
         $packets = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM research_packets WHERE run_id = ' . (int) $row['id'])->fetchColumn();
@@ -96,7 +100,22 @@ final class IngestAndSelectTest extends TestCase
         $this->assertStringContainsString('Synthetic fixture material', $studio->body);
         $this->assertStringContainsString('Fixture script', $studio->body);
         $this->assertStringContainsString('According to the stored fixture claim:', $studio->body);
+        $this->assertStringContainsString('Fixture audio', $studio->body);
+        $this->assertStringContainsString('labelled fixture tones', $studio->body);
         $this->assertStringNotContainsString('Play episode', $studio->body);
+
+        $clipId = (int) $this->app->db->pdo()->query('SELECT clip_artifact_id FROM segments WHERE clip_artifact_id IS NOT NULL ORDER BY id LIMIT 1')->fetchColumn();
+        $this->assertGreaterThan(0, $clipId);
+        $clip = $this->app->handle($this->request('GET', '/admin/clips/' . $clipId, [], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $clip->status);
+        $this->assertSame('audio/wav', $clip->headers['Content-Type']);
+        $this->assertNotNull($clip->file);
+        $this->assertSame('RIFF', substr((string) file_get_contents((string) $clip->file), 0, 4));
+        $guest = $this->app->handle($this->request('GET', '/admin/clips/' . $clipId));
+        $this->assertSame(303, $guest->status);
 
         $today = $this->app->handle($this->request('GET', '/', [], [
             'mb_session' => $session,

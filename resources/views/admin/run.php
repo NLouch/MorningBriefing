@@ -18,6 +18,7 @@
                 <?php if (isset($progress['included'])): ?> · included <?= (int) $progress['included'] ?><?php endif; ?>
                 <?php if (isset($progress['researched'])): ?>research packets <?= (int) $progress['researched'] ?><?php endif; ?>
                 <?php if (isset($progress['segments'])): ?>script segments <?= (int) $progress['segments'] ?><?php endif; ?>
+                <?php if (isset($progress['clips'])): ?> · fixture clips <?= (int) $progress['clips'] ?><?php endif; ?>
             </p>
         <?php endif; ?>
     </li>
@@ -47,5 +48,16 @@
     <h2>Fixture script</h2>
     <?php foreach ($script['segments'] as $segment): ?>
         <p><strong>Presenter <?= $e($segment['speaker_id']) ?></strong> · <?= $e($segment['display_text']) ?></p>
+    <?php endforeach; ?>
+<?php endif; ?>
+<?php
+    $playable = array_values(array_filter($clips ?? [], static fn (array $clip): bool => !empty($clip['clip_artifact_id'])));
+?>
+<?php if ($playable !== []): ?>
+    <h2>Fixture audio</h2>
+    <p class="notice-admin">These clips are labelled fixture tones, not speech. They cannot become a published edition.</p>
+    <?php foreach ($playable as $clip): ?>
+        <p><strong>Presenter <?= $e($clip['speaker']) ?></strong> · <?= $e($clip['display_text']) ?></p>
+        <audio controls preload="none" src="<?= $e($url('/admin/clips/' . (int) $clip['clip_artifact_id'])) ?>">Your browser does not support audio playback.</audio>
     <?php endforeach; ?>
 <?php endif; ?>

@@ -11,7 +11,7 @@ Research can store fixture claims. The next stage needs an inspectable script wi
 - Spoken text does not read web addresses aloud.
 - The draft is labelled synthetic fixture material.
 - Live script stays blocked. No OpenAI call is made in this slice.
-- After the script, the run stops at audio synthesis. No episode is created.
+- After the script, fixture synthesis can follow. No episode is created.
 
 ## Consequences
 

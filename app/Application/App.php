@@ -35,6 +35,7 @@ final class App
     public SelectionService $selection;
     public ResearchService $research;
     public ScriptService $script;
+    public SynthesiseService $synthesise;
 
     /** @param array<string, mixed> $config */
     public function __construct(public readonly array $config)
@@ -61,7 +62,8 @@ final class App
         $this->selection = new SelectionService($this->db, $this->settings);
         $this->research = new ResearchService($this->db, $this->adapters, $this->clock);
         $this->script = new ScriptService($this->db, $this->adapters);
-        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research, $this->script);
+        $this->synthesise = new SynthesiseService($this->db, $this->adapters, $this->store);
+        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research, $this->script, $this->synthesise);
         $this->health = new HealthService($config, $this->db, $this->store, $this->adapters);
         $this->backup = new BackupService($this->db, $this->store, (string) $config['backup']['encryption_key']);
         $this->feed = new FeedService($this->db, (string) $config['url']);
@@ -203,6 +205,7 @@ final class App
                 'rejections' => $rejections->fetchAll(),
                 'selections' => $cards,
                 'script' => $this->script->latestForRun((int) $run['id']),
+                'clips' => $this->synthesise->clipsForRun((int) $run['id']),
             ], 'admin_layout'));
         }
         if ($path === '/admin/runs' && $request->method === 'POST') {
@@ -210,6 +213,9 @@ final class App
         }
         if ($path === '/admin/editor') {
             return $this->editor($request, $user, $data);
+        }
+        if (preg_match('#^/admin/clips/(\d+)$#', $path, $m) && $method === 'GET') {
+            return $this->fixtureClip((int) $m[1]);
         }
         if ($path === '/admin/episodes' && $method === 'GET') {
             $episodes = $this->db->pdo()->query('SELECT * FROM episodes ORDER BY id DESC')->fetchAll();
@@ -538,6 +544,7 @@ final class App
             'error' => $error,
             'fixture' => $this->adapters->useFixtures(),
             'script' => $run ? $this->script->latestForRun((int) $run['id']) : null,
+            'clips' => $run ? $this->synthesise->clipsForRun((int) $run['id']) : [],
         ], 'admin_layout'));
     }
 
@@ -809,6 +816,19 @@ final class App
             'httponly' => $httpOnly,
             'samesite' => 'Lax',
         ]);
+    }
+
+    private function fixtureClip(int $artifactId): Response
+    {
+        $clip = $this->synthesise->fixtureClip($artifactId);
+        if ($clip === null) {
+            return Response::text('Not found', 'text/plain; charset=utf-8', 404);
+        }
+        return new Response(200, '', [
+            'Content-Type' => 'audio/wav',
+            'Cache-Control' => 'private, no-store',
+            'X-Robots-Tag' => 'noindex, nofollow',
+        ], (string) $clip['path']);
     }
 
     private function url(string $path): string
