@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This pull request adds fixture-backed feed ingest, date and exclusion hygiene, story clustering, explainable selection, and admin edits for topics, sources, schedule and the editorial studio.
+This slice adds fixture research packets and claims tied only to supplied source URLs. Script, audio and publication stay blocked.
 
 Still required before release:
 
@@ -11,7 +11,7 @@ Still required before release:
 - Setup wizard for credentials, voices, pricing and budget
 - Live feed ingest against Nik’s chosen sources
 - Wider Brave search after credentials, budget and setup
-- Research, script, TTS, artwork compositor and verified assembly
+- Script, TTS, artwork compositor and verified assembly
 - Real CloudConvert or Transloadit test job
 - Atomic publication, media range gateway for stored MP3s, Apple Podcasts playback check
 - SMTP notifications

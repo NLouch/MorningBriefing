@@ -16,6 +16,7 @@
                 <?php if (isset($progress['rejected'])): ?> · rejected <?= (int) $progress['rejected'] ?><?php endif; ?>
                 <?php if (isset($progress['clusters'])): ?>clusters <?= (int) $progress['clusters'] ?><?php endif; ?>
                 <?php if (isset($progress['included'])): ?> · included <?= (int) $progress['included'] ?><?php endif; ?>
+                <?php if (isset($progress['researched'])): ?>research packets <?= (int) $progress['researched'] ?><?php endif; ?>
             </p>
         <?php endif; ?>
     </li>
@@ -31,4 +32,13 @@
 <?php endif; ?>
 <?php if (!empty($selections)): ?>
     <p><a href="<?= $e($url('/admin/editor')) ?>">Open editorial studio</a></p>
+    <?php foreach ($selections as $card): ?>
+        <?php if (empty($card['claims'])) { continue; } ?>
+        <h2><?= $e($card['canonical_title']) ?></h2>
+        <ul class="plain">
+            <?php foreach ($card['claims'] as $claim): ?>
+                <li><?= $e($claim['classification']) ?> · <?= $e($claim['status']) ?> · <?= $e($claim['text']) ?></li>
+            <?php endforeach; ?>
+        </ul>
+    <?php endforeach; ?>
 <?php endif; ?>

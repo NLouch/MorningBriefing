@@ -22,6 +22,7 @@ final class WorkerService
         private readonly Logger $logger,
         private readonly IngestService $ingest,
         private readonly SelectionService $selection,
+        private readonly ResearchService $research,
         private readonly string $owner = 'worker',
     ) {
     }
@@ -92,6 +93,7 @@ final class WorkerService
                 'ingest' => $this->ingest($unit),
                 'discover' => $this->discover($unit),
                 'select' => $this->select($unit),
+                'research' => $this->research->research($unit),
                 default => $this->blockedPaidOrUnverified($unit),
             };
             $this->finish($unit, $result['state'], $result['error'] ?? null, $result['progress'] ?? []);

@@ -33,6 +33,7 @@ final class App
     public Clock $clock;
     public IngestService $ingest;
     public SelectionService $selection;
+    public ResearchService $research;
 
     /** @param array<string, mixed> $config */
     public function __construct(public readonly array $config)
@@ -57,7 +58,8 @@ final class App
         $this->scheduler = new SchedulerService($this->db, $this->settings, $this->clock);
         $this->ingest = new IngestService($this->db, $this->settings, $this->adapters, $this->clock);
         $this->selection = new SelectionService($this->db, $this->settings);
-        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection);
+        $this->research = new ResearchService($this->db, $this->adapters, $this->clock);
+        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research);
         $this->health = new HealthService($config, $this->db, $this->store, $this->adapters);
         $this->backup = new BackupService($this->db, $this->store, (string) $config['backup']['encryption_key']);
         $this->feed = new FeedService($this->db, (string) $config['url']);
@@ -179,11 +181,17 @@ final class App
             $stages->execute([$run['id']]);
             $rejections = $this->db->pdo()->prepare('SELECT reason, scope, title_redacted, created_at FROM ingest_rejections WHERE run_id = ? ORDER BY id');
             $rejections->execute([$run['id']]);
+            $cards = $this->selection->cardsForRun((int) $run['id']);
+            $claims = $this->research->claimsByStory((int) $run['id']);
+            foreach ($cards as &$card) {
+                $card['claims'] = $claims[(int) $card['story_id']] ?? [];
+            }
+            unset($card);
             return Response::html($this->view->render('admin/run', $data + [
                 'run' => $run,
                 'stages' => $stages->fetchAll(),
                 'rejections' => $rejections->fetchAll(),
-                'selections' => $this->selection->cardsForRun((int) $run['id']),
+                'selections' => $cards,
             ], 'admin_layout'));
         }
         if ($path === '/admin/runs' && $request->method === 'POST') {
@@ -466,6 +474,13 @@ final class App
             $error = $result['error'];
         }
         $cards = $run ? $this->selection->cardsForRun((int) $run['id']) : [];
+        if ($run) {
+            $claims = $this->research->claimsByStory((int) $run['id']);
+            foreach ($cards as &$card) {
+                $card['claims'] = $claims[(int) $card['story_id']] ?? [];
+            }
+            unset($card);
+        }
         $seconds = $run ? $this->selection->estimatedIncludedSeconds((int) $run['id']) : 0;
         return Response::html($this->view->render('admin/editor', $data + [
             'run' => $run,
