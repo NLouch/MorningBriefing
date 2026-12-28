@@ -175,7 +175,10 @@ final class App
         }
         if ($path === '/admin/runs' && $method === 'GET') {
             $runs = $this->db->pdo()->query('SELECT r.*, e.local_date, e.edition_type FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 50')->fetchAll();
-            return Response::html($this->view->render('admin/runs', $data + ['runs' => $runs], 'admin_layout'));
+            return Response::html($this->view->render('admin/runs', $data + [
+                'runs' => $runs,
+                'created_notice' => isset($request->query['created']) ? 'Created a review run. Click Run worker now on the dashboard to process it.' : null,
+            ], 'admin_layout'));
         }
         if (preg_match('#^/admin/runs/([0-9a-f-]{36})$#', $path, $m) && $method === 'GET') {
             $run = $this->runByPublicId($m[1]);
@@ -493,9 +496,9 @@ final class App
             return Response::redirect($this->url('/admin/runs'));
         }
         $localDate = $this->clock->nowIn((string) $schedule['timezone'])->format('Y-m-d');
-        $this->scheduler->enqueueStandard((int) $schedule['id'], $localDate, $schedule, 'review');
-        $this->audit->record((int) $user['id'], 'run.create', 'run', $localDate, ['mode' => 'review']);
-        return Response::redirect($this->url('/admin/runs'));
+        $created = $this->scheduler->enqueueManualReview((int) $schedule['id'], $localDate, $schedule);
+        $this->audit->record((int) $user['id'], 'run.create', 'run', (string) $created['public_id'], ['mode' => 'review']);
+        return Response::redirect($this->url('/admin/runs?created=1'));
     }
 
     /**
