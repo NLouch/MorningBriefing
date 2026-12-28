@@ -6,6 +6,8 @@ secrets.local
 !.env.example
 !secrets.example
 config/local.php
+config/env
+public/app-root.php
 vendor/
 node_modules/
 storage/work/*

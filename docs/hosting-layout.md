@@ -2,11 +2,26 @@
 
 Live holding page: `https://niklouch.com/projects/MorningBriefing/`
 
-Merging to `main` still publishes `site/` only. That workflow is unchanged so the holding page stays in place.
+Merging to `main` still publishes `site/` to the holding folder. A separate workflow publishes the PHP app to staging only.
 
-## Intended PHP layout, not created on the live account
+## Staging layout
 
-Production, later:
+The staging deploy writes these folders and refuses to write to `public_html/projects/MorningBriefing/`:
+
+```
+domains/niklouch.com/morning-brief/staging/
+  app/ bin/ config/ database/ resources/ storage/ vendor/
+domains/niklouch.com/public_html/projects/MorningBriefing-staging/
+  index.php assets/ .htaccess app-root.php
+```
+
+`app-root.php` is generated on the server, points at the private folder, and is denied over HTTP. `config/local.php` and `config/env` are never overwritten by deploy.
+
+The staging folder requests PHP 8.3 with Hostinger's `application/x-lsphp83` handler. That does not change the plan-wide PHP version used by the rest of niklouch.com.
+
+Staging still needs a database, `config/local.php`, migrations and an owner account before login works. Until then the staging URL returns a generic unavailable response.
+
+## Production layout, later
 
 ```
 domains/niklouch.com/morning-brief/production/
@@ -15,13 +30,7 @@ domains/niklouch.com/public_html/projects/MorningBriefing/
   index.php assets/ .htaccess
 ```
 
-Staging, later, after Nik creates the folder and database:
-
-```
-domains/niklouch.com/morning-brief/staging/
-domains/niklouch.com/public_html/projects/MorningBriefing-staging/
-separate database and feed token
-```
+The holding page stays on the live URL until that production cutover is deliberate.
 
 If a private sibling of `public_html` cannot be created, deny every non-public path in the project folder and keep secrets outside that folder.
 

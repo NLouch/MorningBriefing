@@ -5,7 +5,8 @@ This pull request lands the foundation, schema, auth, listener and admin shells,
 Still required before release:
 
 - Hostinger PHP 8.3 folder runtime, CLI, cron, database and outbound HTTPS checks with Nik’s login
-- PHP deploy path that publishes `public/` only and leaves the holding page until that path exists
+- Staging database, `config/local.php`, migrations and owner setup after the staging files land
+- Production cutover from the holding page, after staging login works
 - Staging folder and database
 - Setup wizard for credentials, voices, pricing and budget
 - Live feed ingest against Nik’s chosen sources

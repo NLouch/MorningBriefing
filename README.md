@@ -2,7 +2,7 @@
 
 Private daily news programme for [niklouch.com](https://niklouch.com/projects/MorningBriefing/).
 
-Work happens on `development`. A pull request into `main` is what publishes. Merging that pull request still uploads `site/` to one Hostinger folder under `public_html/projects/`. The live holding page stays in place until a PHP deploy path exists.
+Work happens on `development`. A pull request into `main` is what publishes. Merging that pull request still uploads `site/` to the live holding folder. A separate workflow uploads the PHP app to `MorningBriefing-staging` and a private sibling folder. The live holding page stays in place until a production cutover.
 
 ## Holding page preview
 
@@ -34,4 +34,4 @@ composer test
 
 ## Deploy notes
 
-See `docs/hosting-layout.md`. Do not point the current `site/` workflow at the PHP tree.
+See `docs/hosting-layout.md`. Do not point the current `site/` workflow at the PHP tree. Staging deploy is `.github/workflows/deploy-php-staging.yml`.

@@ -8,7 +8,7 @@ The Morning Brief is a PHP 8.3 application for shared Hostinger hosting. There i
 
 ## Private files
 
-The document root must expose only `public/`. `config/`, `storage/`, `vendor/`, `database/`, `bin/` and backups stay outside HTTP.
+The document root must expose only `public/`. `config/`, `storage/`, `vendor/`, `database/`, `bin/` and backups stay outside HTTP. On Hostinger staging, those private files live in `morning-brief/staging`, and `public/index.php` reads the private root from a denied `app-root.php`.
 
 ## Adapters
 
