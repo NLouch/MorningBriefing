@@ -17,6 +17,7 @@
                 <?php if (isset($progress['clusters'])): ?>clusters <?= (int) $progress['clusters'] ?><?php endif; ?>
                 <?php if (isset($progress['included'])): ?> · included <?= (int) $progress['included'] ?><?php endif; ?>
                 <?php if (isset($progress['researched'])): ?>research packets <?= (int) $progress['researched'] ?><?php endif; ?>
+                <?php if (isset($progress['segments'])): ?>script segments <?= (int) $progress['segments'] ?><?php endif; ?>
             </p>
         <?php endif; ?>
     </li>
@@ -40,5 +41,11 @@
                 <li><?= $e($claim['classification']) ?> · <?= $e($claim['status']) ?> · <?= $e($claim['text']) ?></li>
             <?php endforeach; ?>
         </ul>
+    <?php endforeach; ?>
+<?php endif; ?>
+<?php if (!empty($script['segments'])): ?>
+    <h2>Fixture script</h2>
+    <?php foreach ($script['segments'] as $segment): ?>
+        <p><strong>Presenter <?= $e($segment['speaker_id']) ?></strong> · <?= $e($segment['display_text']) ?></p>
     <?php endforeach; ?>
 <?php endif; ?>

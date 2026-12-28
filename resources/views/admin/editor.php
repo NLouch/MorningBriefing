@@ -7,10 +7,10 @@
     <p class="empty">No run is available to review. Selection appears here after a run starts. Nothing is invented to fill the studio.</p>
 <?php elseif ($cards === []): ?>
     <p>Latest run <?= $e($run['public_id']) ?> is <?= $e($run['state']) ?> at stage <?= $e($run['current_stage'] ?? '') ?>.</p>
-    <p class="empty">No story clusters are stored for this run yet. Enable a topic and a feed, then generate a run. Fixture research can store claims from those feeds. Script stays blocked.</p>
+    <p class="empty">No story clusters are stored for this run yet. Enable a topic and a feed, then generate a run. Fixture research and a fixture script can follow. Audio stays blocked.</p>
 <?php else: ?>
     <p>Run <?= $e($run['public_id']) ?> · <?= $e($run['local_date'] ?? '') ?> · <?= $e($run['state']) ?> at <?= $e($run['current_stage'] ?? '') ?>.</p>
-    <p>Included estimate: <?= (int) $estimated_seconds ?> seconds. Manual include, exclude and reorder are stored as audit events. Hard exclusions still win. Script and publication stay blocked.</p>
+    <p>Included estimate: <?= (int) $estimated_seconds ?> seconds. Manual include, exclude and reorder are stored as audit events. Hard exclusions still win. Audio and publication stay blocked.</p>
     <ol class="studio-list">
     <?php foreach ($cards as $card): ?>
         <li class="studio-card">
@@ -68,4 +68,11 @@
         </li>
     <?php endforeach; ?>
     </ol>
+<?php endif; ?>
+<?php if (!empty($script['segments'])): ?>
+    <h2>Fixture script</h2>
+    <p class="notice-admin">This script is synthetic test material. It repeats stored claims only, and it cannot become a published edition.</p>
+    <?php foreach ($script['segments'] as $segment): ?>
+        <p><strong>Presenter <?= $e($segment['speaker_id']) ?></strong> · <?= $e($segment['chapter_id']) ?> · <?= (int) $segment['estimated_seconds'] ?>s<br><?= $e($segment['display_text']) ?></p>
+    <?php endforeach; ?>
 <?php endif; ?>

@@ -65,7 +65,11 @@ final class IngestAndSelectTest extends TestCase
         $run->execute([$created['public_id']]);
         $row = $run->fetch();
         $this->assertNotSame('published', $row['state']);
-        $this->assertSame('script', $row['current_stage']);
+        $this->assertSame('synthesise', $row['current_stage']);
+        $scripts = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM scripts WHERE run_id = ' . (int) $row['id'])->fetchColumn();
+        $this->assertSame(1, $scripts);
+        $segment = (string) $this->app->db->pdo()->query('SELECT display_text FROM segments s JOIN scripts sc ON sc.id = s.script_id WHERE sc.run_id = ' . (int) $row['id'] . ' AND s.claim_ids_json IS NOT NULL AND s.claim_ids_json <> \'[]\' ORDER BY s.id LIMIT 1')->fetchColumn();
+        $this->assertStringContainsString('According to the stored fixture claim:', $segment);
         $packets = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM research_packets WHERE run_id = ' . (int) $row['id'])->fetchColumn();
         $this->assertGreaterThan(0, $packets);
         $claim = (string) $this->app->db->pdo()->query('SELECT text FROM claims WHERE run_id = ' . (int) $row['id'] . ' ORDER BY id LIMIT 1')->fetchColumn();
@@ -90,6 +94,8 @@ final class IngestAndSelectTest extends TestCase
         $this->assertStringContainsString('synthetic feeds', $studio->body);
         $this->assertStringContainsString('Research claims', $studio->body);
         $this->assertStringContainsString('Synthetic fixture material', $studio->body);
+        $this->assertStringContainsString('Fixture script', $studio->body);
+        $this->assertStringContainsString('According to the stored fixture claim:', $studio->body);
         $this->assertStringNotContainsString('Play episode', $studio->body);
 
         $today = $this->app->handle($this->request('GET', '/', [], [

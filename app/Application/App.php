@@ -34,6 +34,7 @@ final class App
     public IngestService $ingest;
     public SelectionService $selection;
     public ResearchService $research;
+    public ScriptService $script;
 
     /** @param array<string, mixed> $config */
     public function __construct(public readonly array $config)
@@ -59,7 +60,8 @@ final class App
         $this->ingest = new IngestService($this->db, $this->settings, $this->adapters, $this->clock);
         $this->selection = new SelectionService($this->db, $this->settings);
         $this->research = new ResearchService($this->db, $this->adapters, $this->clock);
-        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research);
+        $this->script = new ScriptService($this->db, $this->adapters);
+        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research, $this->script);
         $this->health = new HealthService($config, $this->db, $this->store, $this->adapters);
         $this->backup = new BackupService($this->db, $this->store, (string) $config['backup']['encryption_key']);
         $this->feed = new FeedService($this->db, (string) $config['url']);
@@ -200,6 +202,7 @@ final class App
                 'stages' => $stages->fetchAll(),
                 'rejections' => $rejections->fetchAll(),
                 'selections' => $cards,
+                'script' => $this->script->latestForRun((int) $run['id']),
             ], 'admin_layout'));
         }
         if ($path === '/admin/runs' && $request->method === 'POST') {
@@ -534,6 +537,7 @@ final class App
             'estimated_seconds' => $seconds,
             'error' => $error,
             'fixture' => $this->adapters->useFixtures(),
+            'script' => $run ? $this->script->latestForRun((int) $run['id']) : null,
         ], 'admin_layout'));
     }
 
