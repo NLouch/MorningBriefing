@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+if (PHP_VERSION_ID < 80300) {
+    fwrite(STDERR, "Staging setup needs PHP 8.3 or newer.\n");
+    exit(1);
+}
+
+$root = dirname(__DIR__);
+$localPath = $root . '/config/local.php';
+if (!is_file($localPath)) {
+    fwrite(STDERR, "config/local.php is missing in the private staging folder.\n");
+    exit(1);
+}
+
+$local = require $localPath;
+if (!is_array($local)) {
+    fwrite(STDERR, "config/local.php must return an array.\n");
+    exit(1);
+}
+
+$flat = json_encode($local);
+if (!is_string($flat) || str_contains($flat, 'YOUR_') || str_contains($flat, 'GENERATE_A_UNIQUE')) {
+    fwrite(STDERR, "config/local.php still contains placeholder values.\n");
+    exit(1);
+}
+
+$key = (string) ($local['key'] ?? '');
+$backupKey = (string) ($local['backup']['encryption_key'] ?? '');
+$dsn = (string) ($local['db']['dsn'] ?? '');
+$dbUser = (string) ($local['db']['user'] ?? '');
+if (strlen($key) < 32 || strlen($backupKey) < 16 || $dsn === '' || $dbUser === '') {
+    fwrite(STDERR, "config/local.php is missing a usable key, backup key, or database login.\n");
+    exit(1);
+}
+
+require $root . '/vendor/autoload.php';
+
+use MorningBrief\Application\AuthService;
+use MorningBrief\Infrastructure\Database;
+use MorningBrief\Infrastructure\Migrator;
+
+$config = require $root . '/config/app.php';
+$config = array_replace_recursive($config, $local);
+
+try {
+    $db = new Database($config['db']['dsn'], $config['db']['user'], $config['db']['password']);
+    $ran = (new Migrator($db->pdo(), $config['paths']['migrations']))->migrate();
+} catch (Throwable $e) {
+    fwrite(STDERR, "Database setup failed. Check the staging database name, user and password in config/local.php.\n");
+    exit(1);
+}
+
+echo $ran === [] ? "No pending migrations.\n" : ('Applied: ' . implode(', ', $ran) . "\n");
+
+$auth = new AuthService(
+    $db,
+    (int) $config['security']['password_min'],
+    (int) $config['security']['login_max_attempts'],
+    (int) $config['security']['login_window_seconds'],
+    (int) $config['session']['idle_seconds'],
+    (int) $config['session']['absolute_seconds'],
+);
+
+if ($auth->ownerExists()) {
+    echo "Owner account already exists. Password was left unchanged.\n";
+    exit(0);
+}
+
+$username = 'nik';
+$password = bin2hex(random_bytes(12));
+$auth->createOwner($username, $password);
+
+$loginFile = $root . '/config/owner-login.txt';
+$written = file_put_contents(
+    $loginFile,
+    "username: {$username}\npassword: {$password}\nOpen https://niklouch.com/projects/MorningBriefing-staging/login\nThen delete this file.\n",
+    LOCK_EX
+);
+if ($written === false) {
+    fwrite(STDERR, "Owner account was created, but the login file could not be written.\n");
+    exit(1);
+}
+chmod($loginFile, 0600);
+echo "Owner account created. Login details are in config/owner-login.txt in the private staging folder.\n";

@@ -5,7 +5,7 @@ This pull request adds fixture-backed feed ingest, date and exclusion hygiene, s
 Still required before release:
 
 - Hostinger PHP 8.3 folder runtime, CLI, cron, database and outbound HTTPS checks with Nik’s login
-- Staging database, `config/local.php`, migrations and owner setup after the staging files land
+- Staging database and `config/local.php` on the server; migrations and owner setup then run from the staging deploy
 - Production cutover from the holding page, after staging login works
 - Staging folder and database
 - Setup wizard for credentials, voices, pricing and budget
