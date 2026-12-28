@@ -207,6 +207,20 @@ else
   echo "Staging early run finished."
 fi
 
+# One research pass for runs that previously stopped at the blocked research stage.
+RESEARCH_STAMP="${PATH_private}/storage/worker-research.stamp"
+if remote "test -f $(printf '%q' "$RESEARCH_STAMP")"; then
+  echo "Staging research pass already completed. Skipping."
+else
+  echo "Requeueing blocked research and running the worker once."
+  if ! remote "cd $(printf '%q' "${PATH_private}") && $(printf '%q' "$PHP83") bin/requeue-research.php && $(printf '%q' "$PHP83") bin/worker.php --max-seconds=120"; then
+    echo "::error::Staging research pass failed."
+    exit 1
+  fi
+  remote "touch $(printf '%q' "$RESEARCH_STAMP")"
+  echo "Staging research pass finished."
+fi
+
 echo "Holding folder listing is not modified by this script."
 
 HOLDING_URL="https://niklouch.com/projects/MorningBriefing/"

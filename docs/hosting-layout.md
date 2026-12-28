@@ -38,7 +38,7 @@ If a private sibling of `public_html` cannot be created, deny every non-public p
 
 The app targets PHP 8.3+. The live plan currently reports PHP 8.2.37. Do not change the plan-wide PHP version used by the rest of niklouch.com. A folder handler can be considered later.
 
-The staging deploy runs `bin/scheduler.php` and `bin/worker.php --max-seconds=120` once, then writes `storage/worker-once.stamp` in the private staging folder so later deploys skip that pass. A later deploy can run `bin/scheduler.php --ignore-time` once, so today's edition is created before 04:30 Europe/London, then writes `storage/worker-now.stamp`. Neither pass installs a recurring cron. The ordinary scheduler still waits until 04:30.
+The staging deploy runs `bin/scheduler.php` and `bin/worker.php --max-seconds=120` once, then writes `storage/worker-once.stamp` in the private staging folder so later deploys skip that pass. A later deploy can run `bin/scheduler.php --ignore-time` once, so today's edition is created before 04:30 Europe/London, then writes `storage/worker-now.stamp`. One further deploy pass requeues runs that stopped at blocked research, runs the worker once, and writes `storage/worker-research.stamp`. None of these passes installs a recurring cron. The ordinary scheduler still waits until 04:30.
 
 Cron, when installed later:
 

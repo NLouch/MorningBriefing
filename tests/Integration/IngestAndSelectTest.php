@@ -65,7 +65,13 @@ final class IngestAndSelectTest extends TestCase
         $run->execute([$created['public_id']]);
         $row = $run->fetch();
         $this->assertNotSame('published', $row['state']);
-        $this->assertSame('research', $row['current_stage']);
+        $this->assertSame('script', $row['current_stage']);
+        $packets = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM research_packets WHERE run_id = ' . (int) $row['id'])->fetchColumn();
+        $this->assertGreaterThan(0, $packets);
+        $claim = (string) $this->app->db->pdo()->query('SELECT text FROM claims WHERE run_id = ' . (int) $row['id'] . ' ORDER BY id LIMIT 1')->fetchColumn();
+        $this->assertStringContainsString('Fixture source states:', $claim);
+        $invented = (int) $this->app->db->pdo()->query("SELECT COUNT(*) FROM claim_sources cs JOIN articles a ON a.id = cs.article_id JOIN claims c ON c.id = cs.claim_id WHERE c.run_id = " . (int) $row['id'] . " AND a.canonical_url NOT LIKE 'https://%.example.test/%'")->fetchColumn();
+        $this->assertSame(0, $invented);
 
         $selections = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM selections WHERE run_id = ' . (int) $row['id'])->fetchColumn();
         $this->assertGreaterThan(0, $selections);
@@ -82,6 +88,8 @@ final class IngestAndSelectTest extends TestCase
         $this->assertSame(200, $studio->status);
         $this->assertStringContainsString('Fixture rail timetable consultation opens', $studio->body);
         $this->assertStringContainsString('synthetic feeds', $studio->body);
+        $this->assertStringContainsString('Research claims', $studio->body);
+        $this->assertStringContainsString('Synthetic fixture material', $studio->body);
         $this->assertStringNotContainsString('Play episode', $studio->body);
 
         $today = $this->app->handle($this->request('GET', '/', [], [
