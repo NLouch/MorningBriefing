@@ -14,6 +14,8 @@ final class StagingWorkerOnceGuardTest extends TestCase
         $this->assertStringContainsString('bin/scheduler.php', $source);
         $this->assertStringContainsString('bin/worker.php --max-seconds=120', $source);
         $this->assertStringContainsString('worker-once.stamp', $source);
+        $this->assertStringContainsString('bin/scheduler.php --ignore-time', $source);
+        $this->assertStringContainsString('worker-now.stamp', $source);
         $this->assertStringContainsString('morning-brief/staging', $source);
         $this->assertStringContainsString('Refusing to deploy PHP onto the live holding folder.', $source);
         $this->assertStringNotContainsString('config/local.php', substr($source, (int) strpos($source, 'Running staging scheduler')));
