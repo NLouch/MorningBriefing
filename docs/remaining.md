@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This slice adds a fixture script built only from stored research claims. Audio and publication stay blocked.
+This slice adds labelled fixture tones for each stored script line. Assembly and publication stay blocked.
 
 Still required before release:
 
@@ -11,7 +11,7 @@ Still required before release:
 - Setup wizard for credentials, voices, pricing and budget
 - Live feed ingest against Nik’s chosen sources
 - Wider Brave search after credentials, budget and setup
-- TTS, artwork compositor and verified assembly
+- Live TTS, artwork compositor and verified assembly
 - Real CloudConvert or Transloadit test job
 - Atomic publication, media range gateway for stored MP3s, Apple Podcasts playback check
 - SMTP notifications
