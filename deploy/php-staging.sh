@@ -140,6 +140,7 @@ rsync -az \
   --exclude '.DS_Store' \
   --exclude '.git/' \
   --exclude 'config/local.php' \
+  --exclude 'config/owner-login.txt' \
   --exclude 'config/env' \
   --exclude '.env' \
   --exclude 'storage/work/' \
@@ -165,6 +166,18 @@ remote "chmod 640 $(printf '%q' "${PATH_public}/app-root.php") || true"
 
 echo "CLI PHP on the host:"
 remote "php -v" || true
+
+PHP83="$(remote 'for c in /opt/alt/php83/usr/bin/php /usr/bin/php83 /usr/bin/php8.3 php83 php8.3; do if [ -x "$c" ] || command -v "$c" >/dev/null 2>&1; then v=$("$c" -r "echo PHP_VERSION_ID;" 2>/dev/null || true); if [ -n "$v" ] && [ "$v" -ge 80300 ]; then echo "$c"; exit 0; fi; fi; done; exit 1' || true)"
+if [ -z "$PHP83" ]; then
+  echo "::error::No PHP 8.3 CLI binary was found on the host. Default php is too old for migrations."
+  exit 1
+fi
+echo "Using host PHP CLI: ${PHP83}"
+if ! remote "cd $(printf '%q' "${PATH_private}") && $(printf '%q' "$PHP83") bin/staging-setup.php"; then
+  echo "::error::Staging migrate or owner setup failed."
+  exit 1
+fi
+
 echo "Holding folder listing is not modified by this script."
 
 HOLDING_URL="https://niklouch.com/projects/MorningBriefing/"
@@ -179,6 +192,12 @@ staging_code="$(curl -sS -o /tmp/mb-staging-body -w '%{http_code}' "$STAGING_URL
 echo "Staging URL HTTP status: ${staging_code}"
 if [ "$staging_code" = "404" ]; then
   echo "::error::Staging URL still returns 404 after deploy."
+  exit 1
+fi
+login_code="$(curl -sS -o /tmp/mb-staging-login -w '%{http_code}' "${STAGING_URL}login" || true)"
+echo "Staging login HTTP status: ${login_code}"
+if [ "$login_code" != "200" ] || ! grep -Fq 'Sign in' /tmp/mb-staging-login; then
+  echo "::error::Staging login page did not load after setup."
   exit 1
 fi
 

@@ -19,7 +19,7 @@ domains/niklouch.com/public_html/projects/MorningBriefing-staging/
 
 The staging folder requests PHP 8.3 with Hostinger's `application/x-lsphp83` handler. That does not change the plan-wide PHP version used by the rest of niklouch.com.
 
-Staging still needs a database, `config/local.php`, migrations and an owner account before login works. Until then the staging URL returns a generic unavailable response.
+Staging still needs a database and `config/local.php`. After those exist, the staging deploy finds a PHP 8.3 CLI binary, runs migrations, and creates the owner account `nik` if none exists. The generated password is written only to the private file `config/owner-login.txt`. Delete that file after signing in. Until setup succeeds, the staging URL returns a generic unavailable response.
 
 ## Production layout, later
 

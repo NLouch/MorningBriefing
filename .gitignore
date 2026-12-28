@@ -6,6 +6,7 @@ secrets.local
 !.env.example
 !secrets.example
 config/local.php
+config/owner-login.txt
 config/env
 public/app-root.php
 vendor/
