@@ -7,56 +7,56 @@
       <title>Fixture council opens new library wing</title>
       <link>https://news.example.test/library</link>
       <description>Synthetic fixture item for tests. Not real news.</description>
-      <pubDate>Sat, 14 Nov 2026 08:00:00 GMT</pubDate>
+      <pubDate fixture-offset="-4 hours">Sat, 14 Nov 2026 08:00:00 GMT</pubDate>
       <guid>fixture-library</guid>
     </item>
     <item>
       <title>Fixture rail timetable consultation opens</title>
       <link>https://news.example.test/rail?utm_source=feed</link>
       <description>Synthetic fixture item about a public consultation. Not real news.</description>
-      <pubDate>Sat, 14 Nov 2026 09:00:00 GMT</pubDate>
+      <pubDate fixture-offset="-3 hours">Sat, 14 Nov 2026 09:00:00 GMT</pubDate>
       <guid>fixture-rail</guid>
     </item>
     <item>
       <title>Fixture council opens new library wing</title>
       <link>https://news.example.test/library?utm_medium=rss</link>
       <description>Duplicate synthetic fixture item. Not real news.</description>
-      <pubDate>Sat, 14 Nov 2026 08:05:00 GMT</pubDate>
+      <pubDate fixture-offset="-3 hours 55 minutes">Sat, 14 Nov 2026 08:05:00 GMT</pubDate>
       <guid>fixture-library-dup</guid>
     </item>
     <item>
       <title>Fixture technology briefing on public AI registers</title>
       <link>https://news.example.test/ai-register</link>
       <description>Synthetic fixture item about technology and AI. Not real news.</description>
-      <pubDate>Sat, 14 Nov 2026 10:00:00 GMT</pubDate>
+      <pubDate fixture-offset="-2 hours">Sat, 14 Nov 2026 10:00:00 GMT</pubDate>
       <guid>fixture-ai</guid>
     </item>
     <item>
       <title>Fixture Westminster debate on local libraries</title>
       <link>https://news.example.test/westminster-libraries</link>
       <description>Synthetic fixture item about UK politics and public policy. Not real news.</description>
-      <pubDate>Sat, 14 Nov 2026 11:00:00 GMT</pubDate>
+      <pubDate fixture-offset="-1 hour">Sat, 14 Nov 2026 11:00:00 GMT</pubDate>
       <guid>fixture-politics</guid>
     </item>
     <item>
       <title>Weekend sports results round-up</title>
       <link>https://news.example.test/sports-results</link>
       <description>Synthetic spoiler fixture. Not real news.</description>
-      <pubDate>Sat, 14 Nov 2026 12:00:00 GMT</pubDate>
+      <pubDate fixture-offset="-30 minutes">Sat, 14 Nov 2026 12:00:00 GMT</pubDate>
       <guid>fixture-spoiler</guid>
     </item>
     <item>
       <title>Fixture stale notice from last week</title>
       <link>https://news.example.test/stale</link>
       <description>Synthetic stale fixture item. Not real news.</description>
-      <pubDate>Sat, 07 Nov 2026 08:00:00 GMT</pubDate>
+      <pubDate fixture-offset="-8 days">Sat, 07 Nov 2026 08:00:00 GMT</pubDate>
       <guid>fixture-stale</guid>
     </item>
     <item>
       <title>Fixture item dated after the edition cutoff</title>
       <link>https://news.example.test/after-cutoff</link>
       <description>Synthetic future-to-cutoff fixture item. Not real news.</description>
-      <pubDate>Sun, 15 Nov 2026 10:00:00 GMT</pubDate>
+      <pubDate fixture-offset="+2 hours">Sun, 15 Nov 2026 10:00:00 GMT</pubDate>
       <guid>fixture-after-cutoff</guid>
     </item>
     <item>
