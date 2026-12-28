@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This slice adds labelled fixture tones for each stored script line. Assembly and publication stay blocked.
+This slice joins the stored fixture tones into one labelled file. Artwork and publication stay blocked.
 
 Still required before release:
 

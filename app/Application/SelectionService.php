@@ -124,8 +124,8 @@ final class SelectionService
             'ranking_version' => self::RANKING_VERSION,
             'source_gap' => $sourceGap,
             'note' => $sourceGap
-                ? 'Selection is inspectable in the editorial studio. Included stories currently share one source. Fixture research, a fixture script and fixture audio can follow. Assembly and publication stay blocked. No episode is published from this slice.'
-                : 'Selection is inspectable in the editorial studio. Fixture research, a fixture script and fixture audio can follow. Assembly and publication stay blocked. No episode is published from this slice.',
+                ? 'Selection is inspectable in the editorial studio. Included stories currently share one source. Fixture research, a fixture script and fixture audio can follow. Artwork and publication stay blocked. No episode is published from this slice.'
+                : 'Selection is inspectable in the editorial studio. Fixture research, a fixture script and fixture audio can follow. Artwork and publication stay blocked. No episode is published from this slice.',
         ]];
     }
 

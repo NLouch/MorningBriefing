@@ -249,6 +249,20 @@ else
   echo "Staging synthesis pass finished."
 fi
 
+# One assembly pass for runs that previously stopped at blocked assembly.
+ASSEMBLE_STAMP="${PATH_private}/storage/worker-assemble.stamp"
+if remote "test -f $(printf '%q' "$ASSEMBLE_STAMP")"; then
+  echo "Staging assembly pass already completed. Skipping."
+else
+  echo "Requeueing blocked assembly and running the worker once."
+  if ! remote "cd $(printf '%q' "${PATH_private}") && $(printf '%q' "$PHP83") bin/requeue-assemble.php && $(printf '%q' "$PHP83") bin/worker.php --max-seconds=120"; then
+    echo "::error::Staging assembly pass failed."
+    exit 1
+  fi
+  remote "touch $(printf '%q' "$ASSEMBLE_STAMP")"
+  echo "Staging assembly pass finished."
+fi
+
 echo "Holding folder listing is not modified by this script."
 
 HOLDING_URL="https://niklouch.com/projects/MorningBriefing/"

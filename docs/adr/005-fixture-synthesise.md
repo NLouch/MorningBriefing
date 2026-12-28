@@ -10,7 +10,7 @@ A fixture script can be stored. The next stage needs inspectable audio without a
 - Presenter A and Presenter B use different tones so the clips can be told apart. The tones are not speech.
 - Clips stay in private storage and are served only to a signed-in newsroom user.
 - Live ElevenLabs synthesis stays blocked. No paid call is made in this slice.
-- After synthesis, the run stops at assembly. No episode is created.
+- After synthesis, fixture assembly can follow. No episode is created.
 
 ## Consequences
 

@@ -65,7 +65,10 @@ final class IngestAndSelectTest extends TestCase
         $run->execute([$created['public_id']]);
         $row = $run->fetch();
         $this->assertNotSame('published', $row['state']);
-        $this->assertSame('assemble', $row['current_stage']);
+        $this->assertSame('artwork', $row['current_stage']);
+        $assembly = $this->app->assemble->assemblyForRun((int) $row['id']);
+        $this->assertNotNull($assembly);
+        $this->assertGreaterThan(1200, (int) $assembly['duration_ms']);
         $scripts = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM scripts WHERE run_id = ' . (int) $row['id'])->fetchColumn();
         $this->assertSame(1, $scripts);
         $clips = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM segments s JOIN scripts sc ON sc.id = s.script_id WHERE sc.run_id = ' . (int) $row['id'] . ' AND s.clip_artifact_id IS NOT NULL')->fetchColumn();
@@ -102,7 +105,20 @@ final class IngestAndSelectTest extends TestCase
         $this->assertStringContainsString('According to the stored fixture claim:', $studio->body);
         $this->assertStringContainsString('Fixture audio', $studio->body);
         $this->assertStringContainsString('labelled fixture tones', $studio->body);
+        $this->assertStringContainsString('Fixture assembly', $studio->body);
+        $this->assertStringContainsString('cannot become a published edition', $studio->body);
         $this->assertStringNotContainsString('Play episode', $studio->body);
+
+        $assembled = $this->app->handle($this->request('GET', '/admin/assemblies/' . (int) $assembly['id'], [], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $assembled->status);
+        $this->assertSame('audio/wav', $assembled->headers['Content-Type']);
+        $this->assertNotNull($assembled->file);
+        $this->assertSame('RIFF', substr((string) file_get_contents((string) $assembled->file), 0, 4));
+        $guestAssembly = $this->app->handle($this->request('GET', '/admin/assemblies/' . (int) $assembly['id']));
+        $this->assertSame(303, $guestAssembly->status);
 
         $clipId = (int) $this->app->db->pdo()->query('SELECT clip_artifact_id FROM segments WHERE clip_artifact_id IS NOT NULL ORDER BY id LIMIT 1')->fetchColumn();
         $this->assertGreaterThan(0, $clipId);
