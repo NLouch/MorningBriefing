@@ -68,7 +68,7 @@ input { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); ba
 .page-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 .metrics article, .admin .panel { background: #fff; border: 1px solid #d7dee5; border-radius: 12px; padding: 1rem 1.1rem; min-width: min(10rem, 100%); }
 .data { width: 100%; max-width: 100%; border-collapse: collapse; background: #fff; display: block; overflow-x: auto; }
-.data th, .data td { text-align: left; padding: 0.7rem; border-bottom: 1px solid #d7dee5; }
+.data th, .data td { text-align: left; padding: 0.7rem; border-bottom: 1px solid #d7dee5; white-space: nowrap; }
 .defs { display: grid; grid-template-columns: 8rem 1fr; gap: 0.4rem 1rem; }
 .pill { border: 1px solid #c9a227; color: #7a5b00; border-radius: 999px; padding: 0.2rem 0.6rem; }
 .menu-btn { display: none; }

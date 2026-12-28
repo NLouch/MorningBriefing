@@ -69,6 +69,22 @@ final class SchedulerService
     }
 
     /**
+     * Create a review run for the owner. If today's standard edition already exists,
+     * create a separate review edition instead of doing nothing.
+     *
+     * @param array<string, mixed> $schedule
+     * @return array<string, mixed>
+     */
+    public function enqueueManualReview(int $scheduleId, string $localDate, array $schedule): array
+    {
+        $standard = $this->enqueueStandard($scheduleId, $localDate, $schedule, 'review');
+        if ($standard !== null) {
+            return $standard;
+        }
+        return $this->enqueueReviewEdition($scheduleId, $localDate, $schedule);
+    }
+
+    /**
      * @param array<string, mixed> $schedule
      * @return array<string, mixed>|null
      */
@@ -98,6 +114,41 @@ final class SchedulerService
             $runPublic = Uuid::v4();
             $run = $pdo->prepare('INSERT INTO runs (public_id, edition_id, settings_version_id, state, deadline_at, current_stage, created_at, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
             $run->execute([$runPublic, $editionId, $this->settings->latestVersionId(), RunState::QUEUED, $target->format('Y-m-d H:i:s.u'), Stages::ORDER[0], $now, $mode]);
+            $runId = (int) $pdo->lastInsertId();
+            $stage = $pdo->prepare('INSERT INTO stage_runs (run_id, stage_key, unit_key, attempt, state) VALUES (?, ?, ?, 1, ?)');
+            $stage->execute([$runId, 'plan', 'edition', 'pending']);
+            $pdo->commit();
+            return ['edition_id' => $editionId, 'run_id' => $runId, 'public_id' => $runPublic, 'instance_key' => $key];
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $schedule
+     * @return array<string, mixed>
+     */
+    private function enqueueReviewEdition(int $scheduleId, string $localDate, array $schedule): array
+    {
+        $pdo = $this->db->pdo();
+        $key = $this->london->instanceKey($scheduleId, $localDate, 'special', 'review-' . str_replace('-', '', Uuid::v4()));
+        $pdo->beginTransaction();
+        try {
+            $tz = (string) $schedule['timezone'];
+            $start = $this->london->resolveLocal($localDate, (string) $schedule['start_local'], $tz)->setTimezone(new \DateTimeZone('UTC'));
+            $target = $this->london->resolveLocal($localDate, (string) $schedule['target_local'], $tz)->setTimezone(new \DateTimeZone('UTC'));
+            $cutoff = $this->london->resolveLocal($localDate, (string) $schedule['cutoff_local'], $tz)->setTimezone(new \DateTimeZone('UTC'));
+            $now = $this->db->now();
+            $ins = $pdo->prepare('INSERT INTO editions (schedule_id, local_date, timezone, edition_type, instance_key, scheduled_at, target_at, cutoff_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $ins->execute([
+                $scheduleId, $localDate, $tz, 'special', $key,
+                $start->format('Y-m-d H:i:s.u'), $target->format('Y-m-d H:i:s.u'), $cutoff->format('Y-m-d H:i:s.u'), $now,
+            ]);
+            $editionId = (int) $pdo->lastInsertId();
+            $runPublic = Uuid::v4();
+            $run = $pdo->prepare('INSERT INTO runs (public_id, edition_id, settings_version_id, state, deadline_at, current_stage, created_at, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+            $run->execute([$runPublic, $editionId, $this->settings->latestVersionId(), RunState::QUEUED, $target->format('Y-m-d H:i:s.u'), Stages::ORDER[0], $now, 'review']);
             $runId = (int) $pdo->lastInsertId();
             $stage = $pdo->prepare('INSERT INTO stage_runs (run_id, stage_key, unit_key, attempt, state) VALUES (?, ?, ?, 1, ?)');
             $stage->execute([$runId, 'plan', 'edition', 'pending']);

@@ -162,6 +162,45 @@ final class AppFlowTest extends TestCase
         $this->assertStringContainsString('The worker processed 2 stages.', $notice->body);
     }
 
+    public function testGenerateEpisodeCreatesAReviewRunWhenTodayAlreadyExists(): void
+    {
+        $schedule = $this->app->settings->schedule();
+        $this->assertNotNull($schedule);
+        $localDate = $this->app->clock->nowIn((string) $schedule['timezone'])->format('Y-m-d');
+        $this->app->scheduler->enqueueStandard((int) $schedule['id'], $localDate, $schedule, 'run');
+        $before = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM runs')->fetchColumn();
+
+        $token = hash_hmac('sha256', $this->csrfCookie, (string) $this->app->config['key']);
+        $session = $this->app->auth->issueSession(1);
+        $response = $this->app->handle($this->request('POST', '/admin/runs', [
+            '_csrf' => $token,
+        ], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(303, $response->status);
+        $this->assertStringContainsString('created=1', $response->headers['Location']);
+        $after = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM runs')->fetchColumn();
+        $this->assertSame($before + 1, $after);
+
+        $latest = $this->app->db->pdo()->query('SELECT r.mode, r.state, e.edition_type FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 1')->fetch();
+        $this->assertSame('review', $latest['mode']);
+        $this->assertSame('queued', $latest['state']);
+        $this->assertSame('special', $latest['edition_type']);
+
+        $page = $this->app->handle(new Request('GET', '/admin/runs', ['created' => '1'], [], [
+            'REMOTE_ADDR' => '127.0.0.1',
+            'REQUEST_METHOD' => 'GET',
+        ], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $page->status);
+        $this->assertStringContainsString('Created a review run', $page->body);
+        $this->assertStringContainsString('special', $page->body);
+        $this->assertStringContainsString('UTC', $page->body);
+    }
+
     /** @param array<string, mixed> $post @param array<string, string> $cookies */
     private function request(string $method, string $path, array $post = [], array $cookies = []): Request
     {

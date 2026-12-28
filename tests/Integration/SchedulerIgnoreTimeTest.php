@@ -48,4 +48,20 @@ final class SchedulerIgnoreTimeTest extends TestCase
         $this->assertSame('spc:' . $schedule['id'] . ':2026-12-21:ignore-time', $created[0]['instance_key']);
         $this->assertSame([], $scheduler->tickIgnoringTime());
     }
+
+    public function testManualReviewCreatesAnotherRunWhenTodayAlreadyExists(): void
+    {
+        $app = mb_boot();
+        $schedule = $app->settings->schedule();
+        $this->assertNotNull($schedule);
+        $first = $app->scheduler->enqueueStandard((int) $schedule['id'], '2026-12-22', $schedule, 'run');
+        $this->assertNotNull($first);
+        $review = $app->scheduler->enqueueManualReview((int) $schedule['id'], '2026-12-22', $schedule);
+        $again = $app->scheduler->enqueueManualReview((int) $schedule['id'], '2026-12-22', $schedule);
+        $this->assertNotSame($first['public_id'], $review['public_id']);
+        $this->assertNotSame($review['public_id'], $again['public_id']);
+        $this->assertStringStartsWith('spc:' . $schedule['id'] . ':2026-12-22:review-', $review['instance_key']);
+        $standard = (int) $app->db->pdo()->query("SELECT COUNT(*) FROM editions WHERE instance_key = 'std:" . (int) $schedule['id'] . ":2026-12-22'")->fetchColumn();
+        $this->assertSame(1, $standard);
+    }
 }
