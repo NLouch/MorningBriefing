@@ -1,3 +1,7 @@
+<FilesMatch "\.(php4|php5|php3|php2|php|phtml)$">
+    SetHandler application/x-lsphp83
+</FilesMatch>
+
 Options -Indexes
 DirectoryIndex index.php
 
@@ -5,6 +9,9 @@ DirectoryIndex index.php
     <FilesMatch "^\.">
         Require all denied
     </FilesMatch>
+    <Files "app-root.php">
+        Require all denied
+    </Files>
 </IfModule>
 
 <IfModule mod_rewrite.c>

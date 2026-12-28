@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Deploy the PHP app to staging only. Never writes to the live holding folder.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+missing=0
+for name in SFTP_USERNAME SFTP_REMOTE_PATH; do
+  if [ -z "${!name:-}" ]; then
+    echo "::error::Add the GitHub Actions secret $name before deploying."
+    missing=1
+  fi
+done
+if [ -z "${SFTP_PRIVATE_KEY:-}" ] && [ -z "${SFTP_PASSWORD:-}" ]; then
+  echo "::error::Add SFTP_PRIVATE_KEY or SFTP_PASSWORD before deploying."
+  missing=1
+fi
+if [ ! -f public/index.php ] || [ ! -f vendor/autoload.php ]; then
+  echo "::error::public/index.php and vendor/autoload.php must exist before the staging deploy."
+  missing=1
+fi
+if [ "$missing" -ne 0 ]; then
+  exit 1
+fi
+
+HOST="${SFTP_HOST:-ftp.niklouch.com}"
+PORT="${SFTP_PORT:-65002}"
+HOLDING_PATH="${SFTP_REMOTE_PATH%/}"
+
+PATH_holding=""
+PATH_public=""
+PATH_private=""
+while IFS='=' read -r key value; do
+  case "$key" in
+    holding) PATH_holding="$value" ;;
+    public) PATH_public="$value" ;;
+    private) PATH_private="$value" ;;
+  esac
+done < <(php bin/staging-paths.php "$HOLDING_PATH")
+if [ -z "$PATH_holding" ] || [ -z "$PATH_public" ] || [ -z "$PATH_private" ]; then
+  echo "::error::Could not derive staging paths from SFTP_REMOTE_PATH."
+  exit 1
+fi
+if [ "${PATH_public}" = "${PATH_holding}" ] || [ "${PATH_public}" = "$HOLDING_PATH" ]; then
+  echo "::error::Refusing to deploy PHP onto the live holding folder."
+  exit 1
+fi
+case "${PATH_public}" in
+  */public_html/projects/MorningBriefing-staging) ;;
+  *)
+    echo "::error::Staging public path is not the allowed staging folder."
+    exit 1
+    ;;
+esac
+case "${PATH_private}" in
+  */morning-brief/staging) ;;
+  *)
+    echo "::error::Staging private path is not the allowed private folder."
+    exit 1
+    ;;
+esac
+
+EXPECTED_ED25519="SHA256:3Q38Ua/vR7apmmcPFNAM8heCOC8gkbk5ksdQDCbSD3M"
+EXPECTED_ECDSA="SHA256:6xfEgxr6v3pAdUbL4A8rIOI3DTjrz3IK03cfAU1j900"
+
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+ssh-keyscan -p "$PORT" -T 15 "$HOST" > "$HOME/.ssh/known_hosts.scan"
+if [ ! -s "$HOME/.ssh/known_hosts.scan" ]; then
+  echo "::error::Could not read the SSH host key from $HOST:$PORT."
+  exit 1
+fi
+
+matched=0
+while read -r fingerprint; do
+  case "$fingerprint" in
+    *"$EXPECTED_ED25519"*|*"$EXPECTED_ECDSA"*)
+      matched=1
+      ;;
+  esac
+done < <(ssh-keygen -lf "$HOME/.ssh/known_hosts.scan")
+
+if [ "$matched" -ne 1 ]; then
+  echo "::error::Host key for $HOST:$PORT does not match the pinned Hostinger fingerprints."
+  ssh-keygen -lf "$HOME/.ssh/known_hosts.scan" || true
+  exit 1
+fi
+mv "$HOME/.ssh/known_hosts.scan" "$HOME/.ssh/known_hosts"
+chmod 644 "$HOME/.ssh/known_hosts"
+
+SSH_OPTS=(
+  -p "$PORT"
+  -o IdentitiesOnly=yes
+  -o StrictHostKeyChecking=yes
+  -o UserKnownHostsFile="$HOME/.ssh/known_hosts"
+)
+
+if [ -n "${SFTP_PRIVATE_KEY:-}" ]; then
+  printf '%s\n' "$SFTP_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
+  chmod 600 "$HOME/.ssh/deploy_key"
+  SSH_OPTS+=( -i "$HOME/.ssh/deploy_key" )
+  SSH_BASE=(ssh "${SSH_OPTS[@]}")
+  RSYNC_RSH="ssh ${SSH_OPTS[*]}"
+else
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq sshpass
+  export SSHPASS="$SFTP_PASSWORD"
+  SSH_OPTS+=(
+    -o PreferredAuthentications=password
+    -o PubkeyAuthentication=no
+  )
+  SSH_BASE=(sshpass -e ssh "${SSH_OPTS[@]}")
+  RSYNC_RSH="sshpass -e ssh ${SSH_OPTS[*]}"
+fi
+
+remote() {
+  "${SSH_BASE[@]}" "$SFTP_USERNAME@$HOST" "$@"
+}
+
+if ! remote "mkdir -p $(printf '%q' "${PATH_public}") $(printf '%q' "${PATH_private}")"; then
+  echo "::error::Hostinger rejected the SSH login, or the private staging folder could not be created."
+  exit 1
+fi
+
+# Confirm the live holding folder is still a separate directory before any upload.
+if ! remote "test -d $(printf '%q' "${PATH_holding}") && test ! $(printf '%q' "${PATH_public}") -ef $(printf '%q' "${PATH_holding}")"; then
+  echo "::error::Holding folder check failed. Staging deploy stopped."
+  exit 1
+fi
+
+rsync -az --delete \
+  --exclude '.DS_Store' \
+  --exclude 'app-root.php' \
+  -e "$RSYNC_RSH" \
+  public/ \
+  "$SFTP_USERNAME@$HOST:${PATH_public}/"
+
+rsync -az \
+  --exclude '.DS_Store' \
+  --exclude '.git/' \
+  --exclude 'config/local.php' \
+  --exclude 'config/env' \
+  --exclude '.env' \
+  --exclude 'storage/work/' \
+  --exclude 'storage/artifacts/' \
+  --exclude 'storage/manifests/' \
+  --exclude 'storage/logs/' \
+  --exclude 'storage/backups/' \
+  --exclude 'public/' \
+  --exclude 'site/' \
+  --exclude 'tests/' \
+  --exclude '.github/' \
+  -e "$RSYNC_RSH" \
+  app bin config database resources storage vendor composer.json composer.lock \
+  "$SFTP_USERNAME@$HOST:${PATH_private}/"
+
+remote "mkdir -p $(printf '%q' "${PATH_private}/storage/work") $(printf '%q' "${PATH_private}/storage/artifacts") $(printf '%q' "${PATH_private}/storage/manifests") $(printf '%q' "${PATH_private}/storage/logs") $(printf '%q' "${PATH_private}/storage/backups")"
+
+# app-root.php is generated on the runner, uploaded, and denied over HTTP.
+php -r 'file_put_contents($argv[1], "<?php\ndeclare(strict_types=1);\nreturn " . var_export($argv[2], true) . ";\n");' \
+  /tmp/mb-app-root.php "${PATH_private}"
+rsync -az -e "$RSYNC_RSH" /tmp/mb-app-root.php "$SFTP_USERNAME@$HOST:${PATH_public}/app-root.php"
+remote "chmod 640 $(printf '%q' "${PATH_public}/app-root.php") || true"
+
+echo "CLI PHP on the host:"
+remote "php -v" || true
+echo "Holding folder listing is not modified by this script."
+
+HOLDING_URL="https://niklouch.com/projects/MorningBriefing/"
+STAGING_URL="https://niklouch.com/projects/MorningBriefing-staging/"
+holding_body="$(curl -fsS "$HOLDING_URL")"
+if ! printf '%s' "$holding_body" | grep -Fq 'The first edition is being prepared.'; then
+  echo "::error::The live holding page changed during the staging deploy."
+  exit 1
+fi
+
+staging_code="$(curl -sS -o /tmp/mb-staging-body -w '%{http_code}' "$STAGING_URL" || true)"
+echo "Staging URL HTTP status: ${staging_code}"
+if [ "$staging_code" = "404" ]; then
+  echo "::error::Staging URL still returns 404 after deploy."
+  exit 1
+fi
+
+echo "Deployed PHP staging public files to ${PATH_public}"
+echo "Deployed PHP staging private files to ${PATH_private}"
+echo "Live holding page remains at ${HOLDING_URL}"

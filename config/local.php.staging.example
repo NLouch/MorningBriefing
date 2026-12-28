@@ -1,0 +1,23 @@
+<?php
+
+declare(strict_types=1);
+
+// Copy to config/local.php on the staging server. Do not commit real values.
+return [
+    'env' => 'staging',
+    'mode' => 'production',
+    'debug' => false,
+    'url' => 'https://niklouch.com/projects/MorningBriefing-staging',
+    'base_path' => '/projects/MorningBriefing-staging',
+    'key' => 'GENERATE_A_UNIQUE_32_BYTE_KEY',
+    'adapter_mode' => 'fixture',
+    'db' => [
+        'dsn' => 'mysql:host=localhost;dbname=YOUR_STAGING_DATABASE;charset=utf8mb4',
+        'user' => 'YOUR_DATABASE_USER',
+        'password' => 'YOUR_DATABASE_PASSWORD',
+    ],
+    'backup' => [
+        'encryption_key' => 'GENERATE_A_UNIQUE_BACKUP_KEY',
+        'offhost_destination' => '',
+    ],
+];
