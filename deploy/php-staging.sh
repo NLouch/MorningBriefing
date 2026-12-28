@@ -193,6 +193,20 @@ else
   echo "Staging worker once-run finished."
 fi
 
+# One early pass that ignores the 04:30 start. A separate stamp keeps later deploys from repeating it.
+NOW_STAMP="${PATH_private}/storage/worker-now.stamp"
+if remote "test -f $(printf '%q' "$NOW_STAMP")"; then
+  echo "Staging early run already completed. Skipping."
+else
+  echo "Running staging scheduler now, ignoring the start time."
+  if ! remote "cd $(printf '%q' "${PATH_private}") && $(printf '%q' "$PHP83") bin/scheduler.php --ignore-time && $(printf '%q' "$PHP83") bin/worker.php --max-seconds=120"; then
+    echo "::error::Staging early scheduler or worker failed."
+    exit 1
+  fi
+  remote "touch $(printf '%q' "$NOW_STAMP")"
+  echo "Staging early run finished."
+fi
+
 echo "Holding folder listing is not modified by this script."
 
 HOLDING_URL="https://niklouch.com/projects/MorningBriefing/"
