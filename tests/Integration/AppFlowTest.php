@@ -121,6 +121,45 @@ final class AppFlowTest extends TestCase
         $this->assertSame(200, $response->status);
         $this->assertStringContainsString('Today’s edition', $response->body);
         $this->assertStringContainsString('07:00', $response->body);
+        $this->assertStringContainsString('Run worker now', $response->body);
+    }
+
+    public function testDashboardWorkerPassProcessesAQueuedRunAndDoesNotPublish(): void
+    {
+        $schedule = $this->app->settings->schedule();
+        $this->assertNotNull($schedule);
+        $created = $this->app->scheduler->enqueueStandard((int) $schedule['id'], '2026-12-26', $schedule, 'review');
+        $this->assertNotNull($created);
+
+        $token = hash_hmac('sha256', $this->csrfCookie, (string) $this->app->config['key']);
+        $session = $this->app->auth->issueSession(1);
+        $response = $this->app->handle($this->request('POST', '/admin/worker', [
+            '_csrf' => $token,
+        ], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(303, $response->status);
+        $this->assertStringContainsString('/admin?', $response->headers['Location']);
+        $this->assertStringContainsString('processed=', $response->headers['Location']);
+
+        $run = $this->app->db->pdo()->prepare('SELECT state, current_stage FROM runs WHERE public_id = ?');
+        $run->execute([$created['public_id']]);
+        $row = $run->fetch();
+        $this->assertNotSame('queued', $row['state']);
+        $this->assertNotSame('published', $row['state']);
+        $published = (int) $this->app->db->pdo()->query("SELECT COUNT(*) FROM episodes WHERE status = 'published'")->fetchColumn();
+        $this->assertSame(0, $published);
+
+        $notice = $this->app->handle(new Request('GET', '/admin', ['processed' => '2', 'created' => '0'], [], [
+            'REMOTE_ADDR' => '127.0.0.1',
+            'REQUEST_METHOD' => 'GET',
+        ], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $notice->status);
+        $this->assertStringContainsString('The worker processed 2 stages.', $notice->body);
     }
 
     /** @param array<string, mixed> $post @param array<string, string> $cookies */

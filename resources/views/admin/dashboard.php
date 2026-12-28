@@ -3,11 +3,21 @@
         <p class="kicker">Overview</p>
         <h1>Today’s edition</h1>
     </div>
-    <form method="post" action="<?= $e($url('/admin/runs')) ?>">
-        <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
-        <button type="submit">Generate episode</button>
-    </form>
+    <div class="page-actions">
+        <form method="post" action="<?= $e($url('/admin/runs')) ?>">
+            <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+            <button type="submit">Generate episode</button>
+        </form>
+        <form method="post" action="<?= $e($url('/admin/worker')) ?>">
+            <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+            <button type="submit">Run worker now</button>
+        </form>
+    </div>
 </header>
+<?php if (!empty($worker_notice)): ?>
+    <p class="notice-admin"><?= $e($worker_notice) ?></p>
+<?php endif; ?>
+<p class="muted-admin">Run worker now does the same one-off pass as the future cron job: it checks the schedule, then processes queued stages for a short time. Use it until cron is installed. Paid stages stay blocked.</p>
 <section class="metrics">
     <article><p>Ready target</p><strong>07:00</strong></article>
     <article><p>Published episodes</p><strong><?= (int) $published_count ?></strong></article>

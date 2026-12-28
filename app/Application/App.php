@@ -166,7 +166,12 @@ final class App
         $data = $this->adminData($user, $csrf);
 
         if ($path === '/admin' && $method === 'GET') {
-            return Response::html($this->view->render('admin/dashboard', $data + $this->dashboard(), 'admin_layout'));
+            return Response::html($this->view->render('admin/dashboard', $data + $this->dashboard() + [
+                'worker_notice' => $this->workerNotice($request),
+            ], 'admin_layout'));
+        }
+        if ($path === '/admin/worker' && $request->method === 'POST') {
+            return $this->runWorkerNow($user);
         }
         if ($path === '/admin/runs' && $method === 'GET') {
             $runs = $this->db->pdo()->query('SELECT r.*, e.local_date, e.edition_type FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 50')->fetchAll();
@@ -440,6 +445,44 @@ final class App
                 ->execute([$user['id'], $storyId, $dimension, $value, $request->post['note'] ?? null, $this->db->now(), $this->db->now()]);
         }
         return Response::json(['data' => ['dimension' => $dimension, 'value' => $value], 'meta' => []]);
+    }
+
+    /**
+     * One scheduler tick and one short worker pass, for use until cron is installed.
+     *
+     * @param array<string, mixed> $user
+     */
+    private function runWorkerNow(array $user): Response
+    {
+        if (function_exists('set_time_limit')) {
+            set_time_limit(30);
+        }
+        $created = $this->scheduler->tick();
+        $processed = $this->worker->run(20);
+        $this->audit->record((int) $user['id'], 'worker.run', 'worker', 'dashboard', [
+            'created' => count($created),
+            'processed' => $processed,
+        ]);
+        $query = http_build_query([
+            'created' => count($created),
+            'processed' => $processed,
+        ]);
+        return Response::redirect($this->url('/admin?' . $query));
+    }
+
+    private function workerNotice(Request $request): ?string
+    {
+        if (!isset($request->query['processed'])) {
+            return null;
+        }
+        $created = max(0, (int) ($request->query['created'] ?? 0));
+        $processed = max(0, (int) $request->query['processed']);
+        $edition = $created === 1 ? 'Scheduler created 1 edition.' : 'Scheduler created no new edition.';
+        if ($processed === 0) {
+            return $edition . ' The worker found no queued stage to run.';
+        }
+        $stages = $processed === 1 ? '1 stage' : $processed . ' stages';
+        return $edition . ' The worker processed ' . $stages . '.';
     }
 
     /** @param array<string, mixed> $user */
