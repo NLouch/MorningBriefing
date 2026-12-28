@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace MorningBrief\Application;
 
-use MorningBrief\Domain\Editorial\CanonicalUrl;
-use MorningBrief\Domain\Editorial\Exclusions;
-use MorningBrief\Domain\Editorial\Ranking;
 use MorningBrief\Domain\Pipeline\RunState;
 use MorningBrief\Domain\Pipeline\Stages;
 use MorningBrief\Infrastructure\Adapters\AdapterFactory;
@@ -23,6 +20,8 @@ final class WorkerService
         private readonly AdapterFactory $adapters,
         private readonly Clock $clock,
         private readonly Logger $logger,
+        private readonly IngestService $ingest,
+        private readonly SelectionService $selection,
         private readonly string $owner = 'worker',
     ) {
     }
@@ -109,59 +108,20 @@ final class WorkerService
     /** @param array<string, mixed> $unit @return array{state:string,progress?:array<string,mixed>,error?:string} */
     private function plan(array $unit): array
     {
-        return ['state' => 'succeeded', 'progress' => ['snapshot' => $this->settings->latestVersionId()]];
+        $stmt = $this->db->pdo()->prepare('SELECT e.cutoff_at, e.local_date FROM editions e JOIN runs r ON r.edition_id = e.id WHERE r.id = ?');
+        $stmt->execute([$unit['run_id']]);
+        $edition = $stmt->fetch() ?: [];
+        return ['state' => 'succeeded', 'progress' => [
+            'snapshot' => $this->settings->latestVersionId(),
+            'cutoff_at' => $edition['cutoff_at'] ?? null,
+            'local_date' => $edition['local_date'] ?? null,
+        ]];
     }
 
     /** @param array<string, mixed> $unit @return array{state:string,progress?:array<string,mixed>,error?:string} */
     private function ingest(array $unit): array
     {
-        $sources = array_values(array_filter($this->settings->sources(), static fn (array $s): bool => (int) $s['enabled'] === 1));
-        if ($sources === []) {
-            return ['state' => 'succeeded', 'progress' => ['sources' => 0, 'note' => 'No enabled feeds. Paid or scraped sources stay off until added.']];
-        }
-        $canonical = new CanonicalUrl();
-        $exclusions = new Exclusions();
-        $rules = $this->settings->exclusions();
-        $saved = 0;
-        $adapter = $this->adapters->feed();
-        foreach ($sources as $source) {
-            $result = $adapter->execute([
-                'url' => $source['normalized_url'],
-                'etag' => $source['etag'],
-                'last_modified' => $source['last_modified'],
-            ], hash('sha256', 'feed:' . $source['id'] . ':' . $unit['run_id']));
-            $this->recordIngest((int) $unit['run_id'], (int) $source['id'], $source['normalized_url'], $result->ok ? 200 : 0, $result->errorCode);
-            if (!$result->ok) {
-                continue;
-            }
-            foreach ($result->data['items'] as $item) {
-                if (($item['url'] ?? '') === '' || ($item['title'] ?? '') === '') {
-                    continue;
-                }
-                $blocked = $exclusions->evaluate($item['title'] . ' ' . ($item['summary'] ?? ''), $rules);
-                if ($blocked['blocked']) {
-                    continue;
-                }
-                try {
-                    $url = $canonical->normalise($item['url']);
-                    $hash = $canonical->hash($item['url']);
-                } catch (\Throwable) {
-                    continue;
-                }
-                $ins = $this->db->pdo()->prepare(
-                    'INSERT IGNORE INTO articles (source_id, canonical_url, url_hash, original_url, title, publisher, published_at, retrieved_at, fingerprint, allowed_excerpt, metadata_json)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-                );
-                $fingerprint = hash('sha256', mb_strtolower($item['title'] . '|' . ($item['summary'] ?? '')));
-                $ins->execute([
-                    $source['id'], $url, $hash, $item['url'], $item['title'], $source['publisher'],
-                    $item['published_at'], $this->db->now(), $fingerprint, $item['summary'] ?? null,
-                    json_encode(['guid' => $item['guid'] ?? null], JSON_UNESCAPED_SLASHES),
-                ]);
-                $saved++;
-            }
-        }
-        return ['state' => 'succeeded', 'progress' => ['articles' => $saved, 'sources' => count($sources)]];
+        return $this->ingest->ingest($unit);
     }
 
     /** @param array<string, mixed> $unit @return array{state:string,progress?:array<string,mixed>,error?:string} */
@@ -177,24 +137,7 @@ final class WorkerService
     /** @param array<string, mixed> $unit @return array{state:string,progress?:array<string,mixed>,error?:string} */
     private function select(array $unit): array
     {
-        $articles = $this->db->pdo()->query('SELECT id, title, published_at FROM articles ORDER BY published_at DESC, id ASC LIMIT 200')->fetchAll();
-        $ranking = new Ranking();
-        $clusters = [];
-        foreach ($articles as $article) {
-            $placed = false;
-            foreach ($clusters as &$cluster) {
-                if ($ranking->titleOverlap($cluster['title'], $article['title']) >= 0.7) {
-                    $cluster['article_ids'][] = $article['id'];
-                    $placed = true;
-                    break;
-                }
-            }
-            unset($cluster);
-            if (!$placed) {
-                $clusters[] = ['title' => $article['title'], 'article_ids' => [$article['id']]];
-            }
-        }
-        return ['state' => 'succeeded', 'progress' => ['clusters' => count($clusters), 'note' => 'Selection is inspectable in admin. No episode is published from this slice.']];
+        return $this->selection->select($unit);
     }
 
     /** @param array<string, mixed> $unit @return array{state:string,progress?:array<string,mixed>,error?:string} */
@@ -257,14 +200,5 @@ final class WorkerService
     {
         $this->db->pdo()->prepare('UPDATE runs SET state = ?, error_code = ?, error_summary = ?, completed_at = ? WHERE id = ?')
             ->execute([RunState::FAILED, $code, $summary, $this->db->now(), $runId]);
-    }
-
-    private function recordIngest(int $runId, int $sourceId, string $url, int $status, ?string $error): void
-    {
-        $host = parse_url($url, PHP_URL_HOST) ?: 'source';
-        $this->db->pdo()->prepare(
-            'INSERT INTO ingest_events (run_id, source_id, kind, query_or_url_redacted, response_status, elapsed_ms, error_code, fetched_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        )->execute([$runId, $sourceId, 'feed', $host, $status, 0, $error, $this->db->now()]);
     }
 }

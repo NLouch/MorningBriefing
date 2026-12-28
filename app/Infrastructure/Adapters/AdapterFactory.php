@@ -17,7 +17,12 @@ final class AdapterFactory
 
     public function feed(?string $fixtureXml = null): ProviderAdapter
     {
-        return new RssFeedAdapter($this->http, new FeedParser(), $fixtureXml);
+        $catalog = null;
+        if ($fixtureXml === null && $this->useFixtures()) {
+            $dir = (string) ($this->config['paths']['fixtures'] ?? '');
+            $catalog = $dir !== '' ? new FixtureFeedCatalog($dir) : null;
+        }
+        return new RssFeedAdapter($this->http, new FeedParser(), $fixtureXml, $catalog);
     }
 
     public function search(): ProviderAdapter

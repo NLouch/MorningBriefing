@@ -7,7 +7,7 @@ namespace MorningBrief\Infrastructure\Adapters;
 final class FeedParser
 {
     /**
-     * @return list<array{title:string,url:string,summary:string,published_at:?string,guid:?string}>
+     * @return list<array{title:string,url:string,summary:string,published_at:?string,guid:?string,author:?string,language:?string}>
      */
     public function parse(string $xml): array
     {
@@ -31,19 +31,22 @@ final class FeedParser
         return $items;
     }
 
-    /** @return array{title:string,url:string,summary:string,published_at:?string,guid:?string} */
+    /** @return array{title:string,url:string,summary:string,published_at:?string,guid:?string,author:?string,language:?string} */
     private function rssItem(\DOMElement $item): array
     {
+        $author = $this->text($item, 'author') ?: $this->text($item, 'dc:creator');
         return [
-            'title' => $this->text($item, 'title'),
+            'title' => $this->plain($this->text($item, 'title')),
             'url' => $this->text($item, 'link'),
             'summary' => $this->plain($this->text($item, 'description')),
             'published_at' => $this->date($this->text($item, 'pubDate')),
             'guid' => $this->text($item, 'guid') ?: null,
+            'author' => $author !== '' ? $this->plain($author) : null,
+            'language' => null,
         ];
     }
 
-    /** @return array{title:string,url:string,summary:string,published_at:?string,guid:?string} */
+    /** @return array{title:string,url:string,summary:string,published_at:?string,guid:?string,author:?string,language:?string} */
     private function atomEntry(\DOMElement $entry): array
     {
         $url = '';
@@ -55,12 +58,21 @@ final class FeedParser
             }
         }
         $summary = $this->text($entry, 'summary') ?: $this->text($entry, 'content');
+        $author = '';
+        foreach ($entry->getElementsByTagName('author') as $node) {
+            $author = trim($node->textContent ?? '');
+            if ($author !== '') {
+                break;
+            }
+        }
         return [
-            'title' => $this->text($entry, 'title'),
+            'title' => $this->plain($this->text($entry, 'title')),
             'url' => $url,
             'summary' => $this->plain($summary),
             'published_at' => $this->date($this->text($entry, 'updated') ?: $this->text($entry, 'published')),
             'guid' => $this->text($entry, 'id') ?: null,
+            'author' => $author !== '' ? $this->plain($author) : null,
+            'language' => $entry->getAttribute('xml:lang') ?: null,
         ];
     }
 

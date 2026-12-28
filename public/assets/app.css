@@ -73,6 +73,15 @@ input { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); ba
 .menu-btn { display: none; }
 .timeline { display: grid; gap: 0.5rem; }
 .inline { display: inline; }
+.admin input, .admin select { background: #fff; color: var(--admin-ink); border-color: #c5d0d8; }
+.admin .text-btn { background: #fff; color: var(--admin-ink); border-color: #c5d0d8; }
+.notice-admin { background: #fff6db; color: #6a4b00; padding: 0.75rem 1rem; border-radius: 10px; }
+.muted-admin { color: var(--admin-muted); }
+.studio-list { list-style: none; padding: 0; display: grid; gap: 1rem; }
+.studio-card, .topic-card { background: #fff; border: 1px solid #d7dee5; border-radius: 12px; padding: 1rem 1.1rem; }
+.studio-card h2 { font-size: 1.25rem; margin: 0.2rem 0 0.5rem; }
+.studio-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+.admin .stack { max-width: 40rem; }
 @media (max-width: 1023px) {
   .menu-btn { display: inline-flex; position: relative; z-index: 30; }
   .sidebar { display: none; }
