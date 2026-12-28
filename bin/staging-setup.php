@@ -38,8 +38,23 @@ if (strlen($key) < 32 || strlen($backupKey) < 16 || $dsn === '' || $dbUser === '
 require $root . '/vendor/autoload.php';
 
 use MorningBrief\Application\AuthService;
+use MorningBrief\Deploy\StagingDatabase;
 use MorningBrief\Infrastructure\Database;
 use MorningBrief\Infrastructure\Migrator;
+
+if (!extension_loaded('pdo_mysql')) {
+    fwrite(STDERR, "PHP 8.3 on the host is missing the pdo_mysql extension.\n");
+    exit(1);
+}
+if (!StagingDatabase::hasDatabaseName($dsn)) {
+    fwrite(STDERR, "config/local.php DSN is missing dbname.\n");
+    exit(1);
+}
+$hostKind = StagingDatabase::hostKind($dsn);
+fwrite(STDOUT, 'DSN host: ' . $hostKind . "\n");
+if ($hostKind === 'remote') {
+    fwrite(STDERR, "The DSN host is not localhost. On this Hostinger account, PHP must use host=localhost.\n");
+}
 
 $config = require $root . '/config/app.php';
 $config = array_replace_recursive($config, $local);
@@ -48,6 +63,7 @@ try {
     $db = new Database($config['db']['dsn'], $config['db']['user'], $config['db']['password']);
     $ran = (new Migrator($db->pdo(), $config['paths']['migrations']))->migrate();
 } catch (Throwable $e) {
+    fwrite(STDERR, StagingDatabase::safeReason($e) . "\n");
     fwrite(STDERR, "Database setup failed. Check the staging database name, user and password in config/local.php.\n");
     exit(1);
 }

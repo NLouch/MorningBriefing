@@ -15,5 +15,6 @@ final class StagingSetupGuardTest extends TestCase
         $this->assertStringContainsString('owner-login.txt', $source);
         $this->assertStringNotContainsString('echo $password', $source);
         $this->assertStringNotContainsString('echo $dsn', $source);
+        $this->assertStringNotContainsString('getMessage()', $source);
     }
 }
