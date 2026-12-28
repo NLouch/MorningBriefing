@@ -1,6 +1,11 @@
 <h1>Run inspector</h1>
 <p><?= $e($run['public_id']) ?> · <?= $e($run['state']) ?></p>
 <?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?>
+<?php if (!empty($assembly['id'])): ?>
+    <h2>Fixture assembly</h2>
+    <p class="notice-admin">This joined file is labelled fixture audio, not speech. It cannot become a published edition.</p>
+    <audio controls preload="none" src="<?= $e($url('/admin/assemblies/' . (int) $assembly['id'])) ?>">Your browser does not support audio playback.</audio>
+<?php endif; ?>
 <ol class="timeline">
 <?php foreach ($stages as $stage): ?>
     <li>
@@ -19,6 +24,7 @@
                 <?php if (isset($progress['researched'])): ?>research packets <?= (int) $progress['researched'] ?><?php endif; ?>
                 <?php if (isset($progress['segments'])): ?>script segments <?= (int) $progress['segments'] ?><?php endif; ?>
                 <?php if (isset($progress['clips'])): ?> · fixture clips <?= (int) $progress['clips'] ?><?php endif; ?>
+                <?php if (isset($progress['duration_ms']) && isset($progress['assembly_artifact_id'])): ?>fixture assembly <?= (int) $progress['duration_ms'] ?>ms<?php endif; ?>
             </p>
         <?php endif; ?>
     </li>

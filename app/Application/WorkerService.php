@@ -25,6 +25,7 @@ final class WorkerService
         private readonly ResearchService $research,
         private readonly ScriptService $script,
         private readonly SynthesiseService $synthesise,
+        private readonly AssembleService $assemble,
         private readonly string $owner = 'worker',
     ) {
     }
@@ -98,6 +99,7 @@ final class WorkerService
                 'research' => $this->research->research($unit),
                 'script' => $this->script->script($unit),
                 'synthesise' => $this->synthesiseStage($unit),
+                'assemble' => $this->assembleStage($unit),
                 default => $this->blockedPaidOrUnverified($unit),
             };
             $this->finish($unit, $result['state'], $result['error'] ?? null, $result['progress'] ?? []);
@@ -157,6 +159,24 @@ final class WorkerService
                     'synthesise',
                     $result['error'] ?? 'blocked_synthesise',
                     $result['progress']['note'] ?? 'Synthesis stopped.',
+                    $this->db->now(),
+                    $unit['run_id'],
+                ]);
+        }
+        return $result;
+    }
+
+    /** @param array<string, mixed> $unit @return array{state:string,progress?:array<string,mixed>,error?:string} */
+    private function assembleStage(array $unit): array
+    {
+        $result = $this->assemble->assemble($unit);
+        if (in_array($result['state'] ?? '', ['blocked', 'failed'], true)) {
+            $this->db->pdo()->prepare('UPDATE runs SET state = ?, current_stage = ?, error_code = ?, error_summary = ?, heartbeat_at = ? WHERE id = ?')
+                ->execute([
+                    RunState::FAILED,
+                    'assemble',
+                    $result['error'] ?? 'blocked_assemble',
+                    $result['progress']['note'] ?? 'Assembly stopped.',
                     $this->db->now(),
                     $unit['run_id'],
                 ]);
