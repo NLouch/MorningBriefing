@@ -1,0 +1,22 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    'env' => 'local',
+    'mode' => 'demo',
+    'debug' => true,
+    'url' => 'http://127.0.0.1:8080',
+    'base_path' => '',
+    'key' => 'local-dev-key-not-for-production-use',
+    'adapter_mode' => 'fixture',
+    'db' => [
+        'dsn' => 'mysql:host=127.0.0.1;dbname=morning_brief;charset=utf8mb4',
+        'user' => 'mb',
+        'password' => 'mb_test_only',
+    ],
+    'backup' => [
+        'encryption_key' => 'local-backup-key-not-for-production',
+        'offhost_destination' => '',
+    ],
+];

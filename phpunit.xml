@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="tests/bootstrap.php"
+         colors="true"
+         cacheDirectory="storage/work/.phpunit">
+    <testsuites>
+        <testsuite name="unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="integration">
+            <directory>tests/Integration</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="APP_ENV" value="test"/>
+        <env name="APP_MODE" value="test"/>
+        <env name="APP_DEBUG" value="0"/>
+        <env name="APP_BASE_PATH" value=""/>
+        <env name="APP_URL" value="http://127.0.0.1"/>
+        <env name="DB_DSN" value="mysql:host=127.0.0.1;dbname=morning_brief_test;charset=utf8mb4"/>
+        <env name="DB_USER" value="mb"/>
+        <env name="DB_PASSWORD" value="mb_test_only"/>
+        <env name="APP_KEY" value="test-app-key-not-for-production-use-32b"/>
+        <env name="BACKUP_ENCRYPTION_KEY" value="test-backup-key-not-for-production"/>
+        <env name="ADAPTER_MODE" value="fixture"/>
+    </php>
+</phpunit>

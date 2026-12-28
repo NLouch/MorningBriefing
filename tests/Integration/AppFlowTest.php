@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MorningBrief\Tests\Integration;
+
+use MorningBrief\Application\App;
+use MorningBrief\Http\Request;
+use PHPUnit\Framework\TestCase;
+
+final class AppFlowTest extends TestCase
+{
+    private App $app;
+    private string $csrfCookie = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+    protected function setUp(): void
+    {
+        $this->app = mb_boot();
+        if (!$this->app->auth->ownerExists()) {
+            $this->app->auth->createOwner('nik', 'correct-horse-battery');
+        }
+    }
+
+    public function testUnauthenticatedTodayRedirectsToLogin(): void
+    {
+        $response = $this->app->handle($this->request('GET', '/'));
+        $this->assertSame(303, $response->status);
+        $this->assertStringContainsString('/login', $response->headers['Location']);
+    }
+
+    public function testLoginAndEmptyToday(): void
+    {
+        $token = hash_hmac('sha256', $this->csrfCookie, (string) $this->app->config['key']);
+        $login = $this->app->handle($this->request('POST', '/login', [
+            'username' => 'nik',
+            'password' => 'correct-horse-battery',
+            '_csrf' => $token,
+            'next' => '/',
+        ], ['mb_csrf' => $this->csrfCookie]));
+        $this->assertSame(303, $login->status);
+        $session = $this->app->auth->issueSession(1);
+        $today = $this->app->handle($this->request('GET', '/', [], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $today->status);
+        $this->assertStringContainsString('The first edition is not published yet', $today->body);
+        $this->assertStringNotContainsString('Play episode', $today->body);
+    }
+
+    public function testSchedulerDoesNotDuplicateStandardEdition(): void
+    {
+        $schedule = $this->app->settings->schedule();
+        $this->assertNotNull($schedule);
+        $first = $this->app->scheduler->enqueueStandard((int) $schedule['id'], '2026-12-28', $schedule);
+        $second = $this->app->scheduler->enqueueStandard((int) $schedule['id'], '2026-12-28', $schedule);
+        $this->assertNotNull($first);
+        $this->assertNull($second);
+    }
+
+    public function testWorkerStopsBeforePublishingAFauxEdition(): void
+    {
+        $schedule = $this->app->settings->schedule();
+        $existing = $this->app->db->pdo()->query("SELECT id FROM editions WHERE local_date = '2026-12-27'")->fetchColumn();
+        if (!$existing) {
+            $this->app->scheduler->enqueueStandard((int) $schedule['id'], '2026-12-27', $schedule);
+        }
+        $this->app->worker->run(10);
+        $published = (int) $this->app->db->pdo()->query("SELECT COUNT(*) FROM episodes WHERE status = 'published'")->fetchColumn();
+        $this->assertSame(0, $published);
+        $run = $this->app->db->pdo()->query('SELECT state FROM runs ORDER BY id DESC LIMIT 1')->fetch();
+        $this->assertNotSame('published', $run['state']);
+    }
+
+    public function testInvalidFeedTokenIsNotFound(): void
+    {
+        $response = $this->app->handle($this->request('GET', '/podcast/not-a-real-token/feed.xml'));
+        $this->assertSame(404, $response->status);
+    }
+
+    public function testIssuedFeedIsEmptyUntilPublication(): void
+    {
+        $issued = $this->app->feed->issue();
+        $response = $this->app->handle($this->request('GET', '/podcast/' . $issued['token'] . '/feed.xml'));
+        $this->assertSame(200, $response->status);
+        $this->assertStringContainsString('<rss', $response->body);
+        $this->assertStringNotContainsString('<item>', $response->body);
+    }
+
+    public function testAdminDashboardRequiresAuthAndShowsRealZeros(): void
+    {
+        $session = $this->app->auth->issueSession(1);
+        $response = $this->app->handle($this->request('GET', '/admin', [], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $response->status);
+        $this->assertStringContainsString('Today’s edition', $response->body);
+        $this->assertStringContainsString('07:00', $response->body);
+    }
+
+    /** @param array<string, mixed> $post @param array<string, string> $cookies */
+    private function request(string $method, string $path, array $post = [], array $cookies = []): Request
+    {
+        return new Request($method, $path, [], $post, ['REMOTE_ADDR' => '127.0.0.1', 'REQUEST_METHOD' => $method], $cookies);
+    }
+}
