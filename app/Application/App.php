@@ -31,6 +31,8 @@ final class App
     public Logger $logger;
     public View $view;
     public Clock $clock;
+    public IngestService $ingest;
+    public SelectionService $selection;
 
     /** @param array<string, mixed> $config */
     public function __construct(public readonly array $config)
@@ -53,7 +55,9 @@ final class App
         $this->logger = new Logger($config['paths']['storage'] . '/logs');
         $this->adapters = new AdapterFactory($config);
         $this->scheduler = new SchedulerService($this->db, $this->settings, $this->clock);
-        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger);
+        $this->ingest = new IngestService($this->db, $this->settings, $this->adapters, $this->clock);
+        $this->selection = new SelectionService($this->db, $this->settings);
+        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection);
         $this->health = new HealthService($config, $this->db, $this->store, $this->adapters);
         $this->backup = new BackupService($this->db, $this->store, (string) $config['backup']['encryption_key']);
         $this->feed = new FeedService($this->db, (string) $config['url']);
@@ -73,6 +77,9 @@ final class App
         $path = $request->path;
         $method = $request->method === 'HEAD' ? 'GET' : $request->method;
 
+        if ($path === '/favicon.ico') {
+            return new Response(204, '', ['Content-Type' => 'image/x-icon']);
+        }
         if ($path === '/login' && $method === 'GET') {
             return $this->loginForm($request);
         }
@@ -170,14 +177,20 @@ final class App
             }
             $stages = $this->db->pdo()->prepare('SELECT * FROM stage_runs WHERE run_id = ? ORDER BY id');
             $stages->execute([$run['id']]);
-            return Response::html($this->view->render('admin/run', $data + ['run' => $run, 'stages' => $stages->fetchAll()], 'admin_layout'));
+            $rejections = $this->db->pdo()->prepare('SELECT reason, scope, title_redacted, created_at FROM ingest_rejections WHERE run_id = ? ORDER BY id');
+            $rejections->execute([$run['id']]);
+            return Response::html($this->view->render('admin/run', $data + [
+                'run' => $run,
+                'stages' => $stages->fetchAll(),
+                'rejections' => $rejections->fetchAll(),
+                'selections' => $this->selection->cardsForRun((int) $run['id']),
+            ], 'admin_layout'));
         }
         if ($path === '/admin/runs' && $request->method === 'POST') {
             return $this->createRun($user);
         }
-        if ($path === '/admin/editor' && $method === 'GET') {
-            $run = $this->db->pdo()->query('SELECT * FROM runs ORDER BY id DESC LIMIT 1')->fetch() ?: null;
-            return Response::html($this->view->render('admin/editor', $data + ['run' => $run], 'admin_layout'));
+        if ($path === '/admin/editor') {
+            return $this->editor($request, $user, $data);
         }
         if ($path === '/admin/episodes' && $method === 'GET') {
             $episodes = $this->db->pdo()->query('SELECT * FROM episodes ORDER BY id DESC')->fetchAll();
@@ -197,7 +210,12 @@ final class App
             if ($request->method === 'POST') {
                 return $this->saveSource($request, $user);
             }
-            return Response::html($this->view->render('admin/sources', $data + ['sources' => $this->settings->sources()], 'admin_layout'));
+            return Response::html($this->view->render('admin/sources', $data + [
+                'sources' => $this->settings->sources(),
+                'error' => (string) ($request->query['error'] ?? ''),
+                'preview' => null,
+                'fixture' => $this->adapters->useFixtures(),
+            ], 'admin_layout'));
         }
         if ($path === '/admin/exclusions') {
             if ($request->method === 'POST') {
@@ -205,8 +223,20 @@ final class App
             }
             return Response::html($this->view->render('admin/exclusions', $data + ['rules' => $this->settings->exclusions()], 'admin_layout'));
         }
-        if ($path === '/admin/schedule' && $method === 'GET') {
-            return Response::html($this->view->render('admin/schedule', $data + ['schedule' => $this->settings->schedule()], 'admin_layout'));
+        if ($path === '/admin/schedule') {
+            $error = null;
+            if ($request->method === 'POST') {
+                $error = $this->saveSchedule($request, $user);
+                if ($error === null) {
+                    return Response::redirect($this->url('/admin/schedule'));
+                }
+            }
+            $programmeSchedule = $this->settings->get('schedule') ?? [];
+            return Response::html($this->view->render('admin/schedule', $data + [
+                'schedule' => $this->settings->schedule(),
+                'paused' => !empty($programmeSchedule['paused']),
+                'error' => $error,
+            ], 'admin_layout'));
         }
         if ($path === '/admin/branding' && $method === 'GET') {
             return Response::html($this->view->render('admin/branding', $data + ['programme' => $this->settings->get('programme')], 'admin_layout'));
@@ -288,7 +318,7 @@ final class App
             'title' => 'Sign in',
             'setup' => $setup,
             'error' => null,
-            'csrf' => $this->csrfToken($request, true),
+            'csrf' => $this->csrfToken($request),
             'next' => (string) ($request->query['next'] ?? '/'),
         ], 'auth_layout'));
     }
@@ -417,24 +447,90 @@ final class App
         return Response::redirect($this->url('/admin/runs'));
     }
 
+    /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $data
+     */
+    private function editor(Request $request, array $user, array $data): Response
+    {
+        $run = $this->db->pdo()->query('SELECT r.*, e.local_date FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 1')->fetch() ?: null;
+        $error = null;
+        if ($request->method === 'POST' && $run) {
+            $selectionId = (int) ($request->post['selection_id'] ?? 0);
+            $action = (string) ($request->post['action'] ?? '');
+            $result = $this->selection->applyEdit((int) $run['id'], $selectionId, $action);
+            if ($result['ok']) {
+                $this->audit->record((int) $user['id'], 'selection.' . $action, 'selection', (string) $selectionId, ['run' => $run['public_id']]);
+                return Response::redirect($this->url('/admin/editor'));
+            }
+            $error = $result['error'];
+        }
+        $cards = $run ? $this->selection->cardsForRun((int) $run['id']) : [];
+        $seconds = $run ? $this->selection->estimatedIncludedSeconds((int) $run['id']) : 0;
+        return Response::html($this->view->render('admin/editor', $data + [
+            'run' => $run,
+            'cards' => $cards,
+            'estimated_seconds' => $seconds,
+            'error' => $error,
+            'fixture' => $this->adapters->useFixtures(),
+        ], 'admin_layout'));
+    }
+
     /** @param array<string, mixed> $user */
     private function saveTopic(Request $request, array $user): Response
     {
         $id = (int) ($request->post['id'] ?? 0);
+        if (!empty($request->post['move'])) {
+            $this->settings->moveTopic($id, (string) $request->post['move']);
+            $this->audit->record((int) $user['id'], 'topic.reorder', 'topic', (string) $id, ['move' => $request->post['move']]);
+            return Response::redirect($this->url('/admin/topics'));
+        }
+        $priority = (string) ($request->post['priority'] ?? 'optional');
+        if (!in_array($priority, ['essential', 'preferred', 'optional'], true)) {
+            $priority = 'optional';
+        }
+        $policy = (string) ($request->post['daily_policy'] ?? 'daily');
+        if (!in_array($policy, ['daily', 'significant'], true)) {
+            $policy = 'daily';
+        }
+        $terms = array_values(array_filter(array_map('trim', explode(',', (string) ($request->post['include_terms'] ?? '')))));
+        $name = trim((string) ($request->post['name'] ?? ''));
         $enabled = !empty($request->post['enabled']) ? 1 : 0;
-        $this->db->pdo()->prepare('UPDATE topics SET enabled = ?, updated_at = ? WHERE id = ?')->execute([$enabled, $this->db->now(), $id]);
-        $this->audit->record((int) $user['id'], 'topic.update', 'topic', (string) $id, ['enabled' => $enabled]);
+        if ($id > 0 && $name !== '') {
+            $this->settings->updateTopic($id, [
+                'name' => $name,
+                'priority' => $priority,
+                'daily_policy' => $policy,
+                'include_terms' => $terms,
+                'enabled' => $enabled,
+            ]);
+            $this->audit->record((int) $user['id'], 'topic.update', 'topic', (string) $id, ['enabled' => $enabled, 'priority' => $priority]);
+        }
         return Response::redirect($this->url('/admin/topics'));
     }
 
     /** @param array<string, mixed> $user */
     private function saveSource(Request $request, array $user): Response
     {
+        $previewUrl = trim((string) ($request->post['preview_url'] ?? ''));
+        if ($previewUrl !== '') {
+            $preview = $this->ingest->preview($previewUrl);
+            $csrf = (string) ($request->post['_csrf'] ?? '');
+            return Response::html($this->view->render('admin/sources', $this->adminData($user, $csrf) + [
+                'sources' => $this->settings->sources(),
+                'error' => $preview['ok'] ? '' : (string) $preview['error'],
+                'preview' => $preview,
+                'fixture' => $this->adapters->useFixtures(),
+            ], 'admin_layout'));
+        }
         $url = trim((string) ($request->post['url'] ?? ''));
         if ($url !== '') {
             try {
-                (new \MorningBrief\Domain\Security\SsrfGuard())->assertPublicHttpUrl($url);
+                $this->assertSourceUrl($url);
                 $canonical = (new \MorningBrief\Domain\Editorial\CanonicalUrl())->normalise($url);
+                if ($this->settings->sourceUrlExists($canonical)) {
+                    return Response::redirect($this->url('/admin/sources?error=duplicate'));
+                }
                 $host = parse_url($canonical, PHP_URL_HOST) ?: '';
                 $now = $this->db->now();
                 $this->db->pdo()->prepare(
@@ -443,14 +539,58 @@ final class App
                 )->execute([$canonical, 'rss', $host, $host, 'unknown', $now, $now]);
                 $this->audit->record((int) $user['id'], 'source.add', 'source', $host, []);
             } catch (\Throwable) {
-                // Invalid URLs are ignored here; the form re-renders the current list.
+                return Response::redirect($this->url('/admin/sources?error=invalid'));
             }
         }
         if (!empty($request->post['toggle_id'])) {
             $id = (int) $request->post['toggle_id'];
             $this->db->pdo()->prepare('UPDATE sources SET enabled = 1 - enabled, updated_at = ? WHERE id = ?')->execute([$this->db->now(), $id]);
+            $this->audit->record((int) $user['id'], 'source.toggle', 'source', (string) $id, []);
         }
         return Response::redirect($this->url('/admin/sources'));
+    }
+
+    private function assertSourceUrl(string $url): void
+    {
+        if ($this->adapters->useFixtures()) {
+            $parts = parse_url($url);
+            $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+            $host = strtolower((string) ($parts['host'] ?? ''));
+            if (($scheme !== 'http' && $scheme !== 'https') || $host === '') {
+                throw new \InvalidArgumentException('URL is not a valid HTTP(S) address.');
+            }
+            return;
+        }
+        (new \MorningBrief\Domain\Security\SsrfGuard())->assertPublicHttpUrl($url);
+    }
+
+    /** @param array<string, mixed> $user */
+    private function saveSchedule(Request $request, array $user): ?string
+    {
+        $start = (string) ($request->post['start_local'] ?? '');
+        $cutoff = (string) ($request->post['cutoff_local'] ?? '');
+        $target = (string) ($request->post['target_local'] ?? '');
+        $late = (string) ($request->post['late_policy'] ?? 'publish_late_labelled');
+        foreach ([$start, $cutoff, $target] as $clock) {
+            if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $clock)) {
+                return 'Use 24-hour times such as 04:30.';
+            }
+        }
+        if ($start > $target) {
+            return 'Start must be at or before the ready-by time.';
+        }
+        if (!in_array($late, ['publish_late_labelled', 'hold'], true)) {
+            $late = 'publish_late_labelled';
+        }
+        $this->settings->updateSchedule([
+            'start_local' => $start,
+            'cutoff_local' => $cutoff,
+            'target_local' => $target,
+            'late_policy' => $late,
+            'paused' => !empty($request->post['paused']),
+        ], (int) $user['id']);
+        $this->audit->record((int) $user['id'], 'schedule.update', 'schedule', null, ['start' => $start, 'cutoff' => $cutoff, 'target' => $target]);
+        return null;
     }
 
     /** @param array<string, mixed> $user */

@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This pull request lands the foundation, schema, auth, listener and admin shells, pipeline skeleton, adapters and tests that run without paid providers.
+This pull request adds fixture-backed feed ingest, date and exclusion hygiene, story clustering, explainable selection, and admin edits for topics, sources, schedule and the editorial studio.
 
 Still required before release:
 
@@ -10,6 +10,7 @@ Still required before release:
 - Staging folder and database
 - Setup wizard for credentials, voices, pricing and budget
 - Live feed ingest against Nik’s chosen sources
+- Wider Brave search after credentials, budget and setup
 - Research, script, TTS, artwork compositor and verified assembly
 - Real CloudConvert or Transloadit test job
 - Atomic publication, media range gateway for stored MP3s, Apple Podcasts playback check

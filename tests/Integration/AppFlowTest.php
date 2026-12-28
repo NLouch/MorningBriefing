@@ -28,6 +28,30 @@ final class AppFlowTest extends TestCase
         $this->assertStringContainsString('/login', $response->headers['Location']);
     }
 
+    public function testFaviconDoesNotResetLogin(): void
+    {
+        $response = $this->app->handle($this->request('GET', '/favicon.ico'));
+        $this->assertSame(204, $response->status);
+    }
+
+    public function testRepeatedLoginFormKeepsExistingCsrfCookie(): void
+    {
+        $first = $this->app->handle($this->request('GET', '/login', [], [
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $first->status);
+        $token = hash_hmac('sha256', $this->csrfCookie, (string) $this->app->config['key']);
+        $this->assertStringContainsString($token, $first->body);
+        $second = $this->app->handle(new Request('GET', '/login', ['next' => '/favicon.ico'], [], [
+            'REMOTE_ADDR' => '127.0.0.1',
+            'REQUEST_METHOD' => 'GET',
+        ], [
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $second->status);
+        $this->assertStringContainsString($token, $second->body);
+    }
+
     public function testLoginAndEmptyToday(): void
     {
         $token = hash_hmac('sha256', $this->csrfCookie, (string) $this->app->config['key']);

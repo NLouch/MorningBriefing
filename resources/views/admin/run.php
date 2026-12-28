@@ -7,6 +7,28 @@
         <strong><?= $e($stage['stage_key']) ?></strong>
         <span><?= $e($stage['state']) ?></span>
         <?php if (!empty($stage['error_summary'])): ?><em><?= $e($stage['error_summary']) ?></em><?php endif; ?>
+        <?php
+            $progress = json_decode((string) ($stage['progress_json'] ?? ''), true);
+        ?>
+        <?php if (is_array($progress)): ?>
+            <p class="muted-admin">
+                <?php if (isset($progress['articles'])): ?>articles <?= (int) $progress['articles'] ?><?php endif; ?>
+                <?php if (isset($progress['rejected'])): ?> · rejected <?= (int) $progress['rejected'] ?><?php endif; ?>
+                <?php if (isset($progress['clusters'])): ?>clusters <?= (int) $progress['clusters'] ?><?php endif; ?>
+                <?php if (isset($progress['included'])): ?> · included <?= (int) $progress['included'] ?><?php endif; ?>
+            </p>
+        <?php endif; ?>
     </li>
 <?php endforeach; ?>
 </ol>
+<?php if (!empty($rejections)): ?>
+    <h2>Ingest rejections</h2>
+    <ul class="plain">
+        <?php foreach ($rejections as $rejection): ?>
+            <li><?= $e($rejection['reason']) ?><?php if (!empty($rejection['scope'])): ?> · <?= $e($rejection['scope']) ?><?php endif; ?> · <?= $e($rejection['title_redacted'] ?? '') ?></li>
+        <?php endforeach; ?>
+    </ul>
+<?php endif; ?>
+<?php if (!empty($selections)): ?>
+    <p><a href="<?= $e($url('/admin/editor')) ?>">Open editorial studio</a></p>
+<?php endif; ?>

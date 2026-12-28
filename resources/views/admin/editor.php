@@ -1,7 +1,60 @@
 <h1>Editorial studio</h1>
+<?php if ($fixture): ?>
+    <p class="notice-admin">Fixture mode is on. Any cards below come from labelled synthetic feeds, not real news, and cannot become a published edition.</p>
+<?php endif; ?>
+<?php if (!empty($error)): ?><p class="error"><?= $e($error) ?></p><?php endif; ?>
 <?php if (!$run): ?>
-    <p class="empty">No run is available to review. Selection, research and script appear here after a run starts. Nothing is invented to fill the studio.</p>
-<?php else: ?>
+    <p class="empty">No run is available to review. Selection appears here after a run starts. Nothing is invented to fill the studio.</p>
+<?php elseif ($cards === []): ?>
     <p>Latest run <?= $e($run['public_id']) ?> is <?= $e($run['state']) ?> at stage <?= $e($run['current_stage'] ?? '') ?>.</p>
-    <p>Manual include, exclude and script edits land in a later slice. Hard policy still applies.</p>
+    <p class="empty">No story clusters are stored for this run yet. Enable a topic and a feed, then generate a run. Research and script stay blocked until credentials and setup exist.</p>
+<?php else: ?>
+    <p>Run <?= $e($run['public_id']) ?> · <?= $e($run['local_date'] ?? '') ?> · <?= $e($run['state']) ?> at <?= $e($run['current_stage'] ?? '') ?>.</p>
+    <p>Included estimate: <?= (int) $estimated_seconds ?> seconds. Manual include, exclude and reorder are stored as audit events. Hard exclusions still win. Research, script and publication stay blocked.</p>
+    <ol class="studio-list">
+    <?php foreach ($cards as $card): ?>
+        <li class="studio-card">
+            <header>
+                <p class="kicker">Rank <?= (int) $card['rank'] ?> · <?= $e($card['classification']) ?> · score <?= $e((string) $card['score']) ?></p>
+                <h2><?= $e($card['canonical_title']) ?></h2>
+                <p><?= (int) $card['included'] ? 'Included' : 'Not included' ?><?= (int) $card['manual_override'] ? ' · manual' : '' ?> · <?= (int) $card['target_seconds'] ?>s</p>
+            </header>
+            <?php if (!empty($card['breakdown'])): ?>
+                <p class="muted-admin">Topic <?= (int) ($card['breakdown']['topic'] ?? 0) ?> · significance <?= (int) ($card['breakdown']['significance'] ?? 0) ?> · novelty <?= (int) ($card['breakdown']['novelty'] ?? 0) ?> · evidence <?= (int) ($card['breakdown']['evidence'] ?? 0) ?> · geo <?= (int) ($card['breakdown']['geo'] ?? 0) ?></p>
+            <?php endif; ?>
+            <?php foreach (($card['reasons']['reasons'] ?? []) as $reason): ?>
+                <p><?= $e((string) $reason) ?></p>
+            <?php endforeach; ?>
+            <ul class="plain">
+                <?php foreach ($card['articles'] as $article): ?>
+                    <li>
+                        <?= $e($article['publisher'] ?? '') ?> ·
+                        <a href="<?= $e($article['canonical_url']) ?>" rel="noreferrer"><?= $e($article['title']) ?></a>
+                        <?php if (!empty($article['published_at'])): ?> · <?= $e(substr((string) $article['published_at'], 0, 16)) ?><?php endif; ?>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+            <div class="studio-actions">
+                <form method="post">
+                    <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+                    <input type="hidden" name="selection_id" value="<?= (int) $card['id'] ?>">
+                    <input type="hidden" name="action" value="<?= (int) $card['included'] ? 'exclude' : 'include' ?>">
+                    <button type="submit"><?= (int) $card['included'] ? 'Exclude' : 'Include' ?></button>
+                </form>
+                <form method="post">
+                    <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+                    <input type="hidden" name="selection_id" value="<?= (int) $card['id'] ?>">
+                    <input type="hidden" name="action" value="up">
+                    <button type="submit" class="text-btn">Move up</button>
+                </form>
+                <form method="post">
+                    <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+                    <input type="hidden" name="selection_id" value="<?= (int) $card['id'] ?>">
+                    <input type="hidden" name="action" value="down">
+                    <button type="submit" class="text-btn">Move down</button>
+                </form>
+            </div>
+        </li>
+    <?php endforeach; ?>
+    </ol>
 <?php endif; ?>

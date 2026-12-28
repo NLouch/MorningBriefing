@@ -34,6 +34,7 @@ return [
         'config' => $root . '/config',
         'views' => $root . '/resources/views',
         'migrations' => $root . '/database/migrations',
+        'fixtures' => $root . '/resources/fixtures/feeds',
     ],
     'session' => [
         'name' => 'mb_session',

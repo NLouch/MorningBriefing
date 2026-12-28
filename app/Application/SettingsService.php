@@ -140,4 +140,69 @@ final class SettingsService
         $row = $this->db->pdo()->query('SELECT * FROM schedules ORDER BY id LIMIT 1')->fetch();
         return $row === false ? null : $row;
     }
+
+    /** @param array<string, mixed> $fields */
+    public function updateTopic(int $id, array $fields): void
+    {
+        $this->db->pdo()->prepare(
+            'UPDATE topics SET name = ?, priority = ?, daily_policy = ?, include_terms_json = ?, enabled = ?, updated_at = ? WHERE id = ?'
+        )->execute([
+            $fields['name'],
+            $fields['priority'],
+            $fields['daily_policy'],
+            json_encode($fields['include_terms'], JSON_UNESCAPED_SLASHES),
+            $fields['enabled'],
+            $this->db->now(),
+            $id,
+        ]);
+    }
+
+    public function moveTopic(int $id, string $direction): void
+    {
+        $topics = $this->topics();
+        $index = null;
+        foreach ($topics as $i => $topic) {
+            if ((int) $topic['id'] === $id) {
+                $index = $i;
+                break;
+            }
+        }
+        if ($index === null) {
+            return;
+        }
+        $swap = $direction === 'up' ? $index - 1 : $index + 1;
+        if (!isset($topics[$swap])) {
+            return;
+        }
+        $now = $this->db->now();
+        $this->db->pdo()->prepare('UPDATE topics SET position = ?, updated_at = ? WHERE id = ?')->execute([(int) $topics[$swap]['position'], $now, $topics[$index]['id']]);
+        $this->db->pdo()->prepare('UPDATE topics SET position = ?, updated_at = ? WHERE id = ?')->execute([(int) $topics[$index]['position'], $now, $topics[$swap]['id']]);
+    }
+
+    public function sourceUrlExists(string $canonical): bool
+    {
+        $stmt = $this->db->pdo()->prepare('SELECT id FROM sources WHERE normalized_url = ?');
+        $stmt->execute([$canonical]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /** @param array<string, mixed> $fields */
+    public function updateSchedule(array $fields, ?int $userId): void
+    {
+        $schedule = $this->schedule();
+        if ($schedule === null) {
+            return;
+        }
+        $now = $this->db->now();
+        $this->db->pdo()->prepare(
+            'UPDATE schedules SET start_local = ?, cutoff_local = ?, target_local = ?, late_policy = ?, version = version + 1, updated_at = ? WHERE id = ?'
+        )->execute([$fields['start_local'], $fields['cutoff_local'], $fields['target_local'], $fields['late_policy'], $now, $schedule['id']]);
+        $current = $this->get('schedule') ?? [];
+        $current['start_local'] = $fields['start_local'];
+        $current['cutoff_local'] = $fields['cutoff_local'];
+        $current['target_local'] = $fields['target_local'];
+        $current['late_policy'] = $fields['late_policy'];
+        $current['paused'] = $fields['paused'];
+        $this->put('schedule', $current, $userId);
+    }
 }

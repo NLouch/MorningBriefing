@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Fixture corroboration desk</title>
+    <description>Synthetic corroborating fixture feed. Not real news.</description>
+    <item>
+      <title>Fixture rail timetable consultation opens</title>
+      <link>https://desk.example.test/rail-consultation</link>
+      <description>Independent synthetic report of the same fixture consultation. Not real news.</description>
+      <pubDate>Sat, 14 Nov 2026 09:30:00 GMT</pubDate>
+      <guid>fixture-rail-desk</guid>
+    </item>
+  </channel>
+</rss>

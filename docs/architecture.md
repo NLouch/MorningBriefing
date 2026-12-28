@@ -18,6 +18,10 @@ Live adapters exist for RSS/Atom, Brave Search, OpenAI research/script/image, El
 
 On-host FFmpeg is not planned. CloudConvert is the primary assembler and Transloadit is the fallback. Assembly is unverified until a real test job is approved and run.
 
+## Editorial pipeline
+
+Enabled feeds are ingested before any wider search. Fixture mode reads labelled synthetic feeds and skips publisher hosts. Selection clusters articles, scores them with recorded components, and stores inspectable cards. Manual include, exclude and reorder cannot override a hard exclusion. Story `last_reported_at` advances only after publication.
+
 ## Publication
 
-Automatic publication is disabled. This first slice does not create a finished episode.
+Automatic publication is disabled. This slice can ingest and select fixture items. It does not create a finished episode.

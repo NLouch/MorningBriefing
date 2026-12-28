@@ -12,6 +12,7 @@ final class RssFeedAdapter implements ProviderAdapter
         private readonly SafeHttpClient $http,
         private readonly FeedParser $parser = new FeedParser(),
         private readonly ?string $fixtureXml = null,
+        private readonly ?FixtureFeedCatalog $catalog = null,
     ) {
     }
 
@@ -45,6 +46,14 @@ final class RssFeedAdapter implements ProviderAdapter
         $xml = $this->fixtureXml;
         $status = 200;
         $headersOut = [];
+        $fixture = $xml !== null;
+        if ($xml === null && $this->catalog !== null) {
+            $xml = $this->catalog->xmlFor((string) ($request['url'] ?? ''));
+            $fixture = true;
+            if ($xml === null) {
+                return AdapterResult::blocked('fixture_missing', 'No fixture feed is registered for this source. Live fetch is skipped in fixture mode.');
+            }
+        }
         if ($xml === null) {
             $url = (string) ($request['url'] ?? '');
             $headers = [];
@@ -71,6 +80,7 @@ final class RssFeedAdapter implements ProviderAdapter
             'etag' => $headersOut['etag'] ?? null,
             'last_modified' => $headersOut['last-modified'] ?? null,
             'status' => $status,
+            'fixture' => $fixture,
         ], ['item_count' => count($items)]);
     }
 
