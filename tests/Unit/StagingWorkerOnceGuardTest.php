@@ -1,0 +1,22 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MorningBrief\Tests\Unit;
+
+use PHPUnit\Framework\TestCase;
+
+final class StagingWorkerOnceGuardTest extends TestCase
+{
+    public function testDeployRunsSchedulerAndWorkerOnceWithoutTouchingTheHoldingFolder(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/php-staging.sh');
+        $this->assertStringContainsString('bin/scheduler.php', $source);
+        $this->assertStringContainsString('bin/worker.php --max-seconds=120', $source);
+        $this->assertStringContainsString('worker-once.stamp', $source);
+        $this->assertStringContainsString('morning-brief/staging', $source);
+        $this->assertStringContainsString('Refusing to deploy PHP onto the live holding folder.', $source);
+        $this->assertStringNotContainsString('config/local.php', substr($source, (int) strpos($source, 'Running staging scheduler')));
+        $this->assertStringNotContainsString('crontab', $source);
+    }
+}

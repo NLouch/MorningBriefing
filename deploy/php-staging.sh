@@ -178,6 +178,21 @@ if ! remote "cd $(printf '%q' "${PATH_private}") && $(printf '%q' "$PHP83") bin/
   exit 1
 fi
 
+# One scheduler tick and one worker pass. A stamp keeps later deploys from repeating it.
+# The daily edition is not created before 04:30 Europe/London. This pass only processes work already queued.
+STAMP="${PATH_private}/storage/worker-once.stamp"
+if remote "test -f $(printf '%q' "$STAMP")"; then
+  echo "Staging worker once-run already completed. Skipping."
+else
+  echo "Running staging scheduler and worker once."
+  if ! remote "cd $(printf '%q' "${PATH_private}") && $(printf '%q' "$PHP83") bin/scheduler.php && $(printf '%q' "$PHP83") bin/worker.php --max-seconds=120"; then
+    echo "::error::Staging scheduler or worker failed."
+    exit 1
+  fi
+  remote "touch $(printf '%q' "$STAMP")"
+  echo "Staging worker once-run finished."
+fi
+
 echo "Holding folder listing is not modified by this script."
 
 HOLDING_URL="https://niklouch.com/projects/MorningBriefing/"

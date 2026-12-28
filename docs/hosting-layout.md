@@ -38,7 +38,9 @@ If a private sibling of `public_html` cannot be created, deny every non-public p
 
 The app targets PHP 8.3+. The live plan currently reports PHP 8.2.37. Do not change the plan-wide PHP version used by the rest of niklouch.com. A folder handler can be considered later.
 
-Cron, when the PHP deploy exists:
+The staging deploy runs `bin/scheduler.php` and `bin/worker.php --max-seconds=120` once, then writes `storage/worker-once.stamp` in the private staging folder so later deploys skip that pass. It does not install a recurring cron. The daily edition is created only at or after 04:30 Europe/London.
+
+Cron, when installed later:
 
 - every 5 minutes: `php bin/scheduler.php` then `php bin/worker.php --max-seconds=120`
 - daily: `php bin/cleanup.php`, `php bin/backup.php`, `php bin/health.php`
