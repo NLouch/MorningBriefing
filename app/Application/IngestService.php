@@ -56,6 +56,7 @@ final class IngestService
                 'url' => $source['normalized_url'],
                 'etag' => $source['etag'],
                 'last_modified' => $source['last_modified'],
+                'fixture_anchor' => $window['cutoff']->format('Y-m-d H:i:s'),
             ], hash('sha256', 'feed:' . $source['id'] . ':' . $unit['run_id']));
             $elapsed = (int) ((hrtime(true) - $started) / 1_000_000);
             $status = (int) ($result->data['status'] ?? ($result->ok ? 200 : 0));
@@ -149,7 +150,15 @@ final class IngestService
             $this->db->now(), $fingerprint, $item['summary'] ?? null,
             json_encode($meta, JSON_UNESCAPED_SLASHES),
         ]);
-        return $ins->rowCount() > 0 ? 'saved' : 'duplicate';
+        if ($ins->rowCount() > 0) {
+            return 'saved';
+        }
+        if ($this->adapters->useFixtures() && !$dates['date_unverified']) {
+            $this->db->pdo()->prepare(
+                'UPDATE articles SET published_at = ?, retrieved_at = ? WHERE url_hash = ?'
+            )->execute([$item['published_at'], $this->db->now(), $hash]);
+        }
+        return 'duplicate';
     }
 
     /** @param array<string, mixed> $data */
@@ -237,7 +246,10 @@ final class IngestService
      */
     public function preview(string $url): array
     {
-        $result = $this->adapters->feed()->execute(['url' => $url], hash('sha256', 'preview:' . $url));
+        $result = $this->adapters->feed()->execute([
+            'url' => $url,
+            'fixture_anchor' => $this->clock->nowUtc()->format('Y-m-d H:i:s'),
+        ], hash('sha256', 'preview:' . $url));
         if (!$result->ok) {
             return ['ok' => false, 'items' => [], 'error' => $result->errorMessage ?? 'Feed preview failed.', 'fixture' => $this->adapters->useFixtures()];
         }

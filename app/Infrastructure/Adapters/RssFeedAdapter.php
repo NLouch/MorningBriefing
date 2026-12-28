@@ -48,7 +48,15 @@ final class RssFeedAdapter implements ProviderAdapter
         $headersOut = [];
         $fixture = $xml !== null;
         if ($xml === null && $this->catalog !== null) {
-            $xml = $this->catalog->xmlFor((string) ($request['url'] ?? ''));
+            $anchor = null;
+            if (!empty($request['fixture_anchor']) && is_string($request['fixture_anchor'])) {
+                try {
+                    $anchor = new \DateTimeImmutable($request['fixture_anchor'], new \DateTimeZone('UTC'));
+                } catch (\Throwable) {
+                    $anchor = null;
+                }
+            }
+            $xml = $this->catalog->xmlFor((string) ($request['url'] ?? ''), $anchor);
             $fixture = true;
             if ($xml === null) {
                 return AdapterResult::blocked('fixture_missing', 'No fixture feed is registered for this source. Live fetch is skipped in fixture mode.');

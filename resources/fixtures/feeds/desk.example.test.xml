@@ -7,7 +7,7 @@
       <title>Fixture rail timetable consultation opens</title>
       <link>https://desk.example.test/rail-consultation</link>
       <description>Independent synthetic report of the same fixture consultation. Not real news.</description>
-      <pubDate>Sat, 14 Nov 2026 09:30:00 GMT</pubDate>
+      <pubDate fixture-offset="-2 hours 30 minutes">Sat, 14 Nov 2026 09:30:00 GMT</pubDate>
       <guid>fixture-rail-desk</guid>
     </item>
   </channel>
