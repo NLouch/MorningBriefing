@@ -54,6 +54,7 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
         <section class="setup-card" id="credential-<?= $e($name) ?>">
             <h3><?= $e($c['label']) ?></h3>
             <?php if ($name === 'openai'): ?><p class="muted-admin">Used for research, script and images.</p><?php endif; ?>
+            <?php if ($name === 'elevenlabs'): ?><p class="muted-admin">If the key has restricted access, allow Text to Speech and Voices read. Models read is optional, and leave IP allowlisting off.</p><?php endif; ?>
             <p class="<?= in_array($c['source'], ['config', 'stored'], true) ? 'ok-text' : 'muted-admin' ?>">
                 <?= match ($c['source']) {
                     'config' => 'Set in the server configuration.',

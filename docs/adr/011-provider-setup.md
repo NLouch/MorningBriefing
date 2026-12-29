@@ -15,7 +15,7 @@ Paid research, writing and voices need credentials, chosen model IDs, two author
 - Model IDs are free-text settings stored in `provider_profiles`, with a few suggestions. Voices are stored in `voices` and assigned to Presenters A and B, with an authorisation confirmation.
 - Monthly and per-run limits are stored in `budgets`. Prices are entered in pounds per billing unit in `price_catalog` for a specific role and model, and each call estimate adds 20% headroom.
 - `PaidCallGate::check()` is the single check for a paid call. It refuses unknown providers, fixture mode, fixture and live-feed runs, missing setup or prices, missing limits, and calls that would exceed a limit once settled and reserved spend are counted. `reserve()` repeats the check while locking the budget rows and records the reservation.
-- Connection tests run only on a button press and use read-only endpoints for OpenAI, ElevenLabs and CloudConvert, or an SMTP sign-in that sends no mail. Brave Search and Transloadit have no test.
+- Connection tests run only on a button press and use read-only endpoints for OpenAI, ElevenLabs and CloudConvert, or an SMTP sign-in that sends no mail. Brave Search and Transloadit have no test. ElevenLabs error codes map to fixed messages, and only a short sanitized code is shown for unknown ones. A key without `models_read` is checked through voices instead. A voice is marked failed only when ElevenLabs reports it missing or inaccessible. API keys other than the SMTP password have surrounding whitespace, invisible characters and quotes removed.
 - No pipeline stage reads this setup or uses the gate yet. `AdapterFactory` is unchanged, so runs behave as before and publication stays blocked.
 
 ## Why AES-256-GCM

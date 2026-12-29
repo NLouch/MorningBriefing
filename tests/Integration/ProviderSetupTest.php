@@ -9,6 +9,7 @@ use MorningBrief\Application\ProviderProbe;
 use MorningBrief\Application\SetupService;
 use MorningBrief\Domain\Budget\Money;
 use MorningBrief\Domain\Security\SsrfGuard;
+use MorningBrief\Domain\Setup\ElevenLabsError;
 use MorningBrief\Http\Request;
 use MorningBrief\Http\Response;
 use MorningBrief\Infrastructure\Cipher;
@@ -545,6 +546,99 @@ final class ProviderSetupTest extends TestCase
         $this->assertStringContainsString('No test is available', $this->post('test', ['role' => 'search'])->body);
         $this->assertCount(2, $this->probes);
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM cost_ledger')->fetchColumn());
+    }
+
+    /** @param array<string, array{int, string}|int> $routes */
+    private function elevenProbe(array $routes, array &$calls): ProviderProbe
+    {
+        $this->app->setup->saveCredential('elevenlabs', 'sk_dummy_eleven_key');
+        return new ProviderProbe($this->app->setup, new SsrfGuard(static fn (): array => ['93.184.216.34']), static function (string $url, array $headers) use ($routes, &$calls): array|int {
+            $calls[] = $path = substr($url, strlen('https://api.elevenlabs.io'));
+            if ($headers['xi-api-key'] !== 'sk_dummy_eleven_key') {
+                throw new \RuntimeException('header');
+            }
+            return $routes[$path] ?? 500;
+        });
+    }
+
+    private static function elevenError(string $code, string $status, string $message = 'SECRET-BODY'): string
+    {
+        return (string) json_encode(['detail' => ['type' => 'authentication_error', 'code' => $code, 'status' => $status, 'message' => $message]]);
+    }
+
+    private function saveTestVoices(): void
+    {
+        $this->post('save_voices', ['voice_id_A' => 'va', 'voice_name_A' => 'Ann', 'authorised_A' => '1', 'voice_id_B' => 'vb', 'voice_name_B' => 'Ben', 'authorised_B' => '1']);
+    }
+
+    public function testElevenLabsErrorsGetFixedMessages(): void
+    {
+        $cases = [
+            [401, self::elevenError('unauthorized', 'invalid_api_key'), 'says this API key is invalid'],
+            [400, self::elevenError('invalid_api_key', 'invalid_api_key'), 'says this API key is invalid'],
+            [401, self::elevenError('unauthorized', 'missing_permissions', 'Missing permission: user_read'), 'missing the user_read permission'],
+            [401, self::elevenError('unauthorized', 'detected_unusual_activity'), 'Shared hosting IP addresses'],
+            [401, self::elevenError('unauthorized', 'quota_exceeded'), 'run out of credits'],
+            [402, self::elevenError('insufficient_credits', 'quota_exceeded'), 'run out of credits'],
+            [403, self::elevenError('forbidden', 'forbidden'), 'IP allowlist'],
+            [403, '', 'IP allowlist'],
+            [401, self::elevenError('brand_new_code', 'brand_new_code'), 'error brand_new_code (HTTP 401)'],
+            [401, self::elevenError('<b>Bad Code</b>', '<b>Bad Code</b>'), 'rejected this credential'],
+            [401, self::elevenError('sk_dummy_eleven_key', 'sk_dummy_eleven_key'), 'rejected this credential'],
+            [401, 'not json SECRET-BODY', 'rejected this credential'],
+        ];
+        foreach ($cases as [$status, $body, $expected]) {
+            $calls = [];
+            $result = $this->elevenProbe(['/v1/models' => [$status, $body]], $calls)->run('tts');
+            $this->assertFalse($result['ok']);
+            $this->assertStringContainsString($expected, $result['message']);
+            $this->assertStringNotContainsString('SECRET-BODY', $result['message']);
+            $this->assertStringNotContainsString('sk_dummy', $result['message']);
+            $this->assertSame(['/v1/models'], $calls);
+        }
+        $unknown = ElevenLabsError::parse(self::elevenError('insufficient_permissions', 'missing_permissions', 'Missing permission: voices_reader'));
+        $this->assertNull($unknown->permission);
+        $this->assertStringContainsString('a permission this check needs', (string) $unknown->message(403, 'x'));
+    }
+
+    public function testElevenLabsProbeFallsBackToVoicesWithoutModelsRead(): void
+    {
+        $noModels = [401, self::elevenError('unauthorized', 'missing_permissions', 'Missing permission: models_read')];
+        $noVoices = [401, self::elevenError('unauthorized', 'missing_permissions', 'The API key you used is missing the permission voices_read to execute this operation.')];
+
+        $calls = [];
+        $result = $this->elevenProbe(['/v1/models' => $noModels, '/v2/voices?page_size=1' => 200], $calls)->run('tts');
+        $this->assertTrue($result['ok']);
+        $this->assertSame(['/v1/models', '/v2/voices?page_size=1'], $calls);
+
+        $this->saveTestVoices();
+        $calls = [];
+        $result = $this->elevenProbe(['/v1/models' => $noModels, '/v1/voices/va' => 200, '/v1/voices/vb' => 200], $calls)->run('tts');
+        $this->assertTrue($result['ok'], $result['message']);
+        $this->assertSame('verified', $this->app->setup->voices()['A']['validation_status']);
+
+        $this->saveTestVoices();
+        $result = $this->elevenProbe(['/v1/models' => 200, '/v1/voices/va' => $noVoices], $calls)->run('tts');
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('missing the voices_read permission', $result['message']);
+        $this->assertSame('unverified', $this->app->setup->voices()['A']['validation_status']);
+
+        $gone = [400, self::elevenError('voice_not_found', 'voice_not_found')];
+        $result = $this->elevenProbe(['/v1/models' => 200, '/v1/voices/va' => $gone, '/v1/voices/vb' => 200], $calls)->run('tts');
+        $this->assertStringContainsString('Presenter A voice was not found', $result['message']);
+        $this->assertSame('failed', $this->app->setup->voices()['A']['validation_status']);
+    }
+
+    public function testApiKeysAreCleanedWhenSaved(): void
+    {
+        $this->post('save_credential', ['name' => 'elevenlabs', 'credential' => "\u{FEFF}\u{00A0}\u{201C} 'sk_abc123'\" \u{200B}\n"]);
+        $this->assertSame('sk_abc123', $this->app->setup->store()->reveal('elevenlabs'));
+        $this->assertStringContainsString('cannot contain spaces', $this->post('save_credential', ['name' => 'openai', 'credential' => 'sk abc'])->body);
+        $this->app->setup->store()->put('brave', "\"brave-key\"\u{00A0}");
+        $this->assertSame('brave-key', $this->app->setup->credential('brave'));
+        $this->post('save_credential', ['name' => 'smtp', 'credential' => ' "mail pass" ']);
+        $this->assertSame(' "mail pass" ', $this->app->setup->credential('smtp'));
+        $this->assertStringContainsString('Voices read', $this->page('credentials'));
     }
 
     public function testSetupLeavesFixtureRunsUnpaid(): void

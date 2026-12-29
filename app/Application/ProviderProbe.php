@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MorningBrief\Application;
 
 use MorningBrief\Domain\Security\SsrfGuard;
+use MorningBrief\Domain\Setup\ElevenLabsError;
 use MorningBrief\Domain\Setup\Providers;
 
 /**
@@ -78,27 +79,59 @@ final class ProviderProbe
     }
 
     /** @return array{ok:bool,message:string} */
-    private function elevenLabs(string $key): array
+    private function elevenLabs(#[\SensitiveParameter] string $key): array
     {
-        $headers = ['xi-api-key' => $key];
-        $result = $this->status($this->get('https://api.elevenlabs.io/v1/models', $headers));
-        if (!$result['ok']) {
-            return $result;
+        $headers = ['xi-api-key' => $key, 'Accept' => 'application/json'];
+        $base = 'https://api.elevenlabs.io';
+        $voices = array_filter($this->setup->voices());
+        [$status, $body] = $this->request($base . '/v1/models', $headers, true);
+        $modelsChecked = $status >= 200 && $status < 300;
+        if (!$modelsChecked) {
+            $error = ElevenLabsError::parse($body);
+            if (!$error->isPermission() || !in_array($error->permission, [null, 'models_read'], true)) {
+                return $this->elevenLabsFailure($status, $error, $key);
+            }
+            if ($voices === []) {
+                [$status, $body] = $this->request($base . '/v2/voices?page_size=1', $headers, true);
+                if ($status < 200 || $status >= 300) {
+                    return $this->elevenLabsFailure($status, ElevenLabsError::parse($body), $key);
+                }
+            }
         }
         $failed = [];
-        foreach ($this->setup->voices() as $slot => $voice) {
-            if ($voice === null) {
+        foreach ($voices as $slot => $voice) {
+            [$status, $body] = $this->request($base . '/v1/voices/' . rawurlencode((string) $voice['external_voice_id']), $headers, true);
+            if ($status === 200) {
+                $this->setup->markVoice((int) $voice['id'], true);
                 continue;
             }
-            $ok = $this->get('https://api.elevenlabs.io/v1/voices/' . rawurlencode((string) $voice['external_voice_id']), $headers) === 200;
-            $this->setup->markVoice((int) $voice['id'], $ok);
-            if (!$ok) {
-                $failed[] = $slot;
+            $error = ElevenLabsError::parse($body);
+            $missing = $error->isVoice() || $status === 404 || ($error->code === '' && $status === 400);
+            if ($error->isPermission() || !$missing) {
+                return $this->elevenLabsFailure($status, $error, $key);
             }
+            $this->setup->markVoice((int) $voice['id'], false);
+            $failed[] = $slot;
         }
-        return $failed === []
-            ? ['ok' => true, 'message' => 'Connected. The key works and any chosen voices were found.']
-            : ['ok' => false, 'message' => 'The key works, but Presenter ' . implode(' and ', $failed) . ' voice was not found.'];
+        if ($failed !== []) {
+            return ['ok' => false, 'message' => 'The key works, but Presenter ' . implode(' and ', $failed) . ' voice was not found.'];
+        }
+        return ['ok' => true, 'message' => $modelsChecked
+            ? 'Connected. The key works and any chosen voices were found.'
+            : 'Connected. The key works with voices. It cannot read models, which this app does not need.'];
+    }
+
+    /** @return array{ok:bool,message:string} */
+    private function elevenLabsFailure(int $status, ElevenLabsError $error, #[\SensitiveParameter] string $key): array
+    {
+        $message = $error->message($status, $key);
+        if ($message !== null) {
+            return ['ok' => false, 'message' => $message];
+        }
+        if ($status === 403) {
+            return ['ok' => false, 'message' => 'ElevenLabs refused access. Check whether the key has an IP allowlist that leaves out this server.'];
+        }
+        return $this->status($status);
     }
 
     private function cloudConvertBase(): string
@@ -124,9 +157,19 @@ final class ProviderProbe
     /** @param array<string, string> $headers */
     private function get(string $url, #[\SensitiveParameter] array $headers): int
     {
+        return $this->request($url, $headers)[0];
+    }
+
+    /**
+     * @param array<string, string> $headers
+     * @return array{int, string} The status and, when asked, the start of the body.
+     */
+    private function request(string $url, #[\SensitiveParameter] array $headers, bool $keepBody = false): array
+    {
         $ips = $this->ssrf->assertPublicHttpUrl($url);
         if ($this->transport !== null) {
-            return (int) ($this->transport)($url, $headers);
+            $fake = ($this->transport)($url, $headers);
+            return is_array($fake) ? [(int) $fake[0], (string) ($fake[1] ?? '')] : [(int) $fake, ''];
         }
         $host = (string) parse_url($url, PHP_URL_HOST);
         $ip = $this->pickIp($ips);
@@ -136,6 +179,7 @@ final class ProviderProbe
         }
         $ch = curl_init($url);
         $received = 0;
+        $body = '';
         curl_setopt_array($ch, [
             CURLOPT_HTTPHEADER => $lines,
             CURLOPT_FOLLOWLOCATION => false,
@@ -146,8 +190,11 @@ final class ProviderProbe
             CURLOPT_TIMEOUT => self::TIMEOUT,
             CURLOPT_NOSIGNAL => true,
             CURLOPT_RESOLVE => [$host . ':443:' . (str_contains($ip, ':') ? '[' . $ip . ']' : $ip)],
-            CURLOPT_WRITEFUNCTION => static function ($c, string $chunk) use (&$received): int {
+            CURLOPT_WRITEFUNCTION => static function ($c, string $chunk) use (&$received, &$body, $keepBody): int {
                 $received += strlen($chunk);
+                if ($keepBody && strlen($body) < 16_384) {
+                    $body .= substr($chunk, 0, 16_384 - strlen($body));
+                }
                 return $received > 2_000_000 ? 0 : strlen($chunk);
             },
         ]);
@@ -157,7 +204,7 @@ final class ProviderProbe
         if ($status === 0) {
             throw new \RuntimeException('unreachable');
         }
-        return $status;
+        return [$status, $status >= 300 ? $body : ''];
     }
 
     /** @param list<string> $ips */
