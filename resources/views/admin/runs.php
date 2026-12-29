@@ -5,7 +5,7 @@
 <?php if (!empty($live_error)): ?><p class="error"><?= $e($live_error) ?></p><?php endif; ?>
 <section class="panel live-start">
     <h2>Live-feed run</h2>
-    <p>Fetch your real enabled feeds (<?= (int) ($live_feed_count ?? 0) ?> enabled) and see which stories selection picks. The run stops after selection and makes no paid calls. You can then choose paid research and scripting from the run inspector. Started before the day's cutoff, it covers news up to now; afterwards it uses the scheduled cutoff.</p>
+    <p>Fetch your real enabled feeds (<?= (int) ($live_feed_count ?? 0) ?> enabled) and see which stories selection picks. The run stops after selection and makes no paid calls. You can then choose paid research, scripting and review audio from the run inspector. Started before the day's cutoff, it covers news up to now; afterwards it uses the scheduled cutoff.</p>
     <div class="page-actions">
         <form method="post" action="<?= $e($url('/admin/runs/live')) ?>">
             <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">

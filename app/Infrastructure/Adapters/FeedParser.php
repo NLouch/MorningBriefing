@@ -76,6 +76,7 @@ final class FeedParser
             'title' => $this->plain($title, 500),
             'url' => $link,
             'summary' => $this->plain($this->child($node, 'description') ?: $this->child($node, 'encoded')),
+            'excerpt' => $this->excerpt($this->child($node, 'description'), $this->child($node, 'encoded')),
             'published_at' => $this->date($this->child($node, 'pubDate') ?: $this->child($node, 'date')),
             'author' => $author !== '' ? $this->plain($author) : null,
             'language' => $language,
@@ -105,6 +106,7 @@ final class FeedParser
             'title' => $this->plain($title, 500),
             'url' => $link,
             'summary' => $this->plain($this->child($node, 'summary') ?: $this->child($node, 'content')),
+            'excerpt' => $this->excerpt($this->child($node, 'summary'), $this->child($node, 'content')),
             'published_at' => $this->date($this->child($node, 'published') ?: $this->child($node, 'updated')),
             'author' => $author !== null ? $this->plain($author) : null,
             'language' => $language,
@@ -119,6 +121,15 @@ final class FeedParser
             }
         }
         return '';
+    }
+
+    /** A longer excerpt of the feed's own text, used only for live research. */
+    private function excerpt(string $summary, string $content): string
+    {
+        $spaced = static fn (string $v): string => (string) preg_replace('#</(p|div|li|h[1-6])>|<br\s*/?>#i', ' ', $v);
+        $a = $this->plain($spaced($summary), ArticleExcerpt::LIMIT);
+        $b = $this->plain($spaced($content), ArticleExcerpt::LIMIT);
+        return (string) preg_replace('/\s*(Continue reading|Read more)(\.\.\.|…)?$/i', '', mb_strlen($b) > mb_strlen($a) ? $b : $a);
     }
 
     private function plain(string $value, int $limit = 500): string

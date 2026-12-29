@@ -1,5 +1,5 @@
 <h1>Voices</h1>
-<p>Choose the two presenter voices in <a href="<?= $e($url('/admin/setup?step=voices')) ?>">Provider setup</a>. No paid preview is made from this screen yet.</p>
+<p>Choose the two presenter voices in <a href="<?= $e($url('/admin/setup?step=voices')) ?>">Provider setup</a>. You can hear a short sample of both voices from a finished live draft.</p>
 <div class="setup-grid">
 <?php foreach ($voices as $slot => $v): ?>
     <section class="setup-card">

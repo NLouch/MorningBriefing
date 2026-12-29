@@ -59,6 +59,8 @@ return [
         'elevenlabs' => [
             'api_key' => (string) $env('ELEVENLABS_API_KEY', ''),
             'model' => (string) $env('ELEVENLABS_MODEL', ''),
+            // Ignored outside local and test environments.
+            'mock_url' => (string) $env('ELEVENLABS_MOCK_URL', ''),
         ],
         'brave' => [
             'api_key' => (string) $env('BRAVE_SEARCH_API_KEY', ''),

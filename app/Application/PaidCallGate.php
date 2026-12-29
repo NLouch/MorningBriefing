@@ -49,7 +49,7 @@ final class PaidCallGate
         return $this->reserveWith($role, $runId, $requestKey, $proposedMicros, null);
     }
 
-    private function reserveWith(string $role, int $runId, string $requestKey, ?int $proposedMicros, ?int $draftId): array
+    private function reserveWith(string $role, int $runId, string $requestKey, ?int $proposedMicros, ?int $draftId, bool $audio = false): array
     {
         $pdo = $this->db->pdo();
         $key = hash('sha256', $role . ':' . $requestKey);
@@ -64,7 +64,7 @@ final class PaidCallGate
             }
             $decision = $draftId === null
                 ? $this->check($role, $runId, $proposedMicros)
-                : $this->checkDraft($role, $runId, $draftId, (int) $proposedMicros);
+                : $this->checkDraft($role, $runId, $draftId, (int) $proposedMicros, $audio);
             if (!$decision['allowed']) {
                 $pdo->rollBack();
                 return $decision;
@@ -102,19 +102,35 @@ final class PaidCallGate
         return $this->reserveWith($role, $runId, $requestKey, $micros, $draftId);
     }
 
-    private function checkDraft(string $role, int $runId, int $draftId, int $micros): array
+    /** Readiness preview for confirming voice samples or review audio on a live-feed run. It never authorises a call. */
+    public function previewLiveAudio(int $runId, int $micros): array
     {
-        $stmt = $this->db->pdo()->prepare("SELECT ceiling_micros, spent_before_micros FROM live_drafts WHERE id = ? AND run_id = ? AND state = 'active' FOR UPDATE");
+        return $this->evaluate('tts', $runId, $micros, false, 'audio');
+    }
+
+    /** Reserves one sized speech call of audio the owner has confirmed for this run. */
+    public function reserveLiveAudio(int $runId, int $audioId, string $requestKey, int $micros): array
+    {
+        return $this->reserveWith('tts', $runId, $requestKey, $micros, $audioId, true);
+    }
+
+    private function checkDraft(string $role, int $runId, int $draftId, int $micros, bool $audio): array
+    {
+        $table = $audio ? 'live_audio' : 'live_drafts';
+        $stmt = $this->db->pdo()->prepare("SELECT ceiling_micros, spent_before_micros FROM {$table} WHERE id = ? AND run_id = ? AND state = 'active' FOR UPDATE");
         $stmt->execute([$draftId, $runId]);
         $draft = $stmt->fetch();
+        if ($draft === false && $audio) {
+            return ['allowed' => false, 'reasons' => ['audio_unconfirmed' => 'Audio was not confirmed for this run.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
+        }
         if ($draft === false) {
             return ['allowed' => false, 'reasons' => ['draft_unconfirmed' => 'Live research and scripting were not confirmed for this run.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
         }
-        $decision = $this->evaluate($role, $runId, $micros, false, true);
+        $decision = $this->evaluate($role, $runId, $micros, false, $audio ? 'audio' : true);
         $spend = $this->spend($runId);
         $used = $spend['committed'] + $spend['reserved'] - (int) $draft['spent_before_micros'];
         if ($micros < 1 || $used + $micros > (int) $draft['ceiling_micros']) {
-            $decision['reasons']['draft_ceiling'] = 'This call would go over the amount confirmed for this draft.';
+            $decision['reasons']['draft_ceiling'] = $audio ? 'This call would go over the amount confirmed for this audio.' : 'This call would go over the amount confirmed for this draft.';
             $decision['allowed'] = false;
         }
         return $decision;
@@ -190,10 +206,11 @@ final class PaidCallGate
     }
 
     /** @return array{allowed:bool,reasons:array<string,string>,estimate_micros:?int,warning:bool,pricing_version:?string} */
-    private function evaluate(string $role, ?int $runId, ?int $proposedMicros, bool $dryRun, bool $liveDraft = false): array
+    private function evaluate(string $role, ?int $runId, ?int $proposedMicros, bool $dryRun, bool|string $liveDraft = false): array
     {
         $def = Providers::ROLES[$role] ?? null;
-        if ($def === null || !$def['paid'] || ($liveDraft && !in_array($role, ['research', 'script'], true))) {
+        $allowedRoles = $liveDraft === 'audio' ? ['tts'] : ['research', 'script'];
+        if ($def === null || !$def['paid'] || ($liveDraft && !in_array($role, $allowedRoles, true))) {
             return ['allowed' => false, 'reasons' => ['unknown_provider' => 'This is not a paid provider.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
         }
         $reasons = [];

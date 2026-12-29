@@ -36,7 +36,11 @@ Open **Provider setup** in the newsroom to prepare credentials, model IDs, two p
 
 ## Live research and script drafts
 
-Once a live-feed run has finished selection, choose **Review cost** on the run inspector or in the editorial studio and confirm to have OpenAI research the included stories and write a two-presenter script. Keep the page open while it works. Money is reserved before each request and settled from the tokens used. The result is an unpublished live draft; audio and publication stay off. `ADAPTER_MODE=fixture` can stay on, and no other run or worker pass spends money. See `docs/adr/012-live-research-script.md`.
+Once a live-feed run has finished selection, choose **Review cost** on the run inspector or in the editorial studio and confirm to have OpenAI research the included stories and write a two-presenter script. Keep the page open while it works. Money is reserved before each request and settled from the tokens used. The result is an unpublished live draft. `ADAPTER_MODE=fixture` can stay on, and no other run or worker pass spends money. See `docs/adr/012-live-research-script.md`.
+
+## Live review audio
+
+Once a live draft is finished, the run inspector and editorial studio offer a voice sample of both presenters and a full review mix. Each needs the ElevenLabs key, a voice model, both presenter voices and a voice price in Provider setup, and each starts only after you confirm its cost. Keep the page open while the lines are voiced. Finished lines are kept, so a reload or a retry after an error continues where it stopped. The result is an unmastered review mix that only signed-in users can play, and publication stays off. See `docs/adr/013-live-audio.md`.
 
 For local previews, `OPENAI_MOCK_URL=http://127.0.0.1:8099/v1` with `APP_ENV=local` or `test` sends these requests to a mock server such as `php -S 127.0.0.1:8099 tests/fixtures/fake-openai-server.php`.
 

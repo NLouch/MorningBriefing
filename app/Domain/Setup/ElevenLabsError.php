@@ -33,6 +33,12 @@ final class ElevenLabsError
         'workspace_access_denied' => 'This ElevenLabs API key does not have access to its workspace.',
         'subscription_required' => 'ElevenLabs requires a paid subscription for this.',
         'feature_not_available' => 'This feature is not available on the current ElevenLabs plan.',
+        'paid_plan_required' => 'This voice or feature needs a paid ElevenLabs plan. Choose a voice from your own account or upgrade the plan.',
+        'free_users_not_allowed' => 'ElevenLabs does not allow this on the free plan.',
+        'model_not_found' => 'ElevenLabs does not recognise the chosen model.',
+        'unsupported_model' => 'ElevenLabs does not support the chosen model for this request.',
+        'model_access_denied' => 'This ElevenLabs account cannot use the chosen model.',
+        'text_too_long' => 'A script line is too long for this ElevenLabs model.',
         'payment_required' => 'ElevenLabs needs payment or more credits on this account.',
     ];
 

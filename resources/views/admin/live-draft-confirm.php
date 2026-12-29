@@ -7,7 +7,7 @@ $plan = $q['plan'];
 $groups = ['research' => 'Research', 'script' => 'Script'];
 ?>
 <h1>Live research and script</h1>
-<p class="notice-admin">This creates a live draft for review in the newsroom. It is not published, and no audio is made.</p>
+<p class="notice-admin">This creates a live draft for review in the newsroom. It is not published. Audio needs its own confirmation afterwards.</p>
 <?php if ($mock): ?><p class="notice-admin">This local preview uses a mock OpenAI endpoint.</p><?php endif; ?>
 <?php if (!empty($error)): ?><p class="error" role="alert"><?= $e($error) ?></p><?php endif; ?>
 <section class="live-feeds" aria-label="Cost estimate">
@@ -28,7 +28,7 @@ $groups = ['research' => 'Research', 'script' => 'Script'];
 </section>
 <section class="setup-card">
     <h2>What will be written</h2>
-    <p><?= count($plan['stories']) ?> included <?= count($plan['stories']) === 1 ? 'story' : 'stories' ?>. Research uses the headlines and short summaries stored from your feeds. Full article pages are not fetched, so the draft may be shorter than the <?= (int) $plan['target_minutes'] ?>-minute target.</p>
+    <p><?= count($plan['stories']) ?> included <?= count($plan['stories']) === 1 ? 'story' : 'stories' ?>. Research uses the headlines and excerpts from your feeds. Where a feed gives little text, a short excerpt of the article page is added if the publisher allows it. The draft may be shorter than the <?= (int) $plan['target_minutes'] ?>-minute target.</p>
     <?php if ($plan['skipped'] > 0): ?><p class="muted-admin"><?= (int) $plan['skipped'] ?> included <?= $plan['skipped'] === 1 ? 'story is' : 'stories are' ?> left out because of exclusions, missing source text or the limit of <?= \MorningBrief\Application\LiveDraftService::MAX_STORIES ?> stories.</p><?php endif; ?>
     <?php if ($plan['stories'] !== []): ?>
     <ol><?php foreach ($plan['stories'] as $s): ?><li><?= $e($s['title']) ?></li><?php endforeach; ?></ol>
