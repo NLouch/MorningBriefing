@@ -32,15 +32,17 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
     <?php if ($store_problem !== null): ?>
         <div class="panel setup-card">
             <p><strong>Saving credentials here is off.</strong> <?= $e($store_problem) ?></p>
-            <p>To turn it on, add this to the private <code>config/local.php</code> on the server, outside the web root:</p>
-            <pre class="setup-code">'credentials' => [
-    'encryption_key' => 'a new random value of 64 characters',
-],</pre>
-            <p>You can create that value with <code>php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;'</code>. Or set <code>CREDENTIAL_ENCRYPTION_KEY</code> in the protected environment. Keep it separate from <code>APP_KEY</code> and the backup key. If you lose it, saved credentials must be entered again.</p>
-            <p>Alternatively, put provider keys directly in <code>config/local.php</code> under <code>providers</code>, or in the environment variables named on each card below.</p>
+            <?php if ($store_source === 'file'): ?>
+                <p>The server creates this key automatically during a staging deploy or <code>php bin/migrate.php</code>. If credentials were saved before and the key is lost, restore the file, or remove those saved credentials below and run <code>php bin/migrate.php</code> again.</p>
+            <?php endif; ?>
         </div>
     <?php else: ?>
         <p>Credentials are encrypted on the server and never shown again. Leave any provider you do not use empty.</p>
+        <?php if ($store_source === 'file'): ?>
+            <p class="muted-admin">The encryption key is kept in the private file <code>config/credentials.key</code> on the server, outside the public web folder. You can copy that file somewhere safe. Backups do not include it.</p>
+        <?php else: ?>
+            <p class="muted-admin">The encryption key comes from the server configuration.</p>
+        <?php endif; ?>
     <?php endif; ?>
     <div class="setup-grid">
     <?php

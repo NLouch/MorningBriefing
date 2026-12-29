@@ -81,6 +81,7 @@ final class SetupController
             'smtp' => $this->setup->options('notify'),
             'assembler' => $this->setup->options('assembler'),
             'store_problem' => $this->setup->store()->problem(),
+            'store_source' => $this->setup->store()->source,
         ], 'admin_layout');
         return new Response(200, $html, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'no-store']);
     }

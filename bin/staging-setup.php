@@ -70,6 +70,16 @@ try {
 
 echo $ran === [] ? "No pending migrations.\n" : ('Applied: ' . implode(', ', $ran) . "\n");
 
+try {
+    echo MorningBrief\Infrastructure\CredentialKey::describe(MorningBrief\Infrastructure\CredentialKey::ensureFromFiles($db, $root)), "\n";
+} catch (MorningBrief\Infrastructure\CredentialKeyException $e) {
+    fwrite(STDERR, $e->reason . "\n");
+    exit(1);
+} catch (Throwable) {
+    fwrite(STDERR, "The credential encryption key could not be set up.\n");
+    exit(1);
+}
+
 $auth = new AuthService(
     $db,
     (int) $config['security']['password_min'],

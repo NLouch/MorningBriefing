@@ -84,7 +84,7 @@ final class App
         $this->cleanup = new CleanupService($this->store);
         $this->view = new View($config['paths']['views'], (string) $config['base_path']);
         $this->settings->seedIfEmpty();
-        $credentials = new \MorningBrief\Infrastructure\CredentialStore($this->db, (string) ($config['credentials']['encryption_key'] ?? ''), [(string) $config['key'], (string) $config['backup']['encryption_key']]);
+        $credentials = \MorningBrief\Infrastructure\CredentialKey::store($this->db, $config);
         $this->setup = new SetupService($this->db, $this->settings, $credentials, $config);
         $this->gate = new PaidCallGate($this->db, $this->setup, $this->adapters, $this->clock);
         $probe = $probeFactory !== null ? $probeFactory($this->setup) : new ProviderProbe($this->setup);

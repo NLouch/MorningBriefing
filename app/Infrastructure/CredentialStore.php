@@ -13,11 +13,12 @@ final class CredentialStore
     private readonly ?string $key;
     private readonly ?string $problem;
 
-    public function __construct(private readonly Database $db, #[\SensitiveParameter] string $secret, array $otherSecrets = [])
+    public function __construct(private readonly Database $db, #[\SensitiveParameter] string $secret, array $otherSecrets = [], ?string $keyProblem = null, public readonly string $source = 'config')
     {
         $secret = trim($secret);
         $this->problem = match (true) {
             !function_exists('sodium_crypto_aead_xchacha20poly1305_ietf_encrypt') => 'The sodium PHP extension is not available.',
+            $keyProblem !== null => $keyProblem,
             $secret === '' => 'No credential encryption key is configured on the server.',
             strlen($secret) < self::MIN_KEY_LENGTH || str_starts_with($secret, 'GENERATE_') => 'The credential encryption key must be a unique value of at least 32 characters.',
             in_array($secret, array_map('trim', $otherSecrets), true) => 'The credential encryption key must differ from the app and backup keys.',

@@ -7,6 +7,8 @@ secrets.local
 !secrets.example
 config/local.php
 config/owner-login.txt
+config/credentials.key
+config/.credentials.key.*.tmp
 config/env
 public/app-root.php
 vendor/

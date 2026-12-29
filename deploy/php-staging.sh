@@ -151,6 +151,8 @@ rsync -az \
   --exclude '.git/' \
   --exclude 'config/local.php' \
   --exclude 'config/owner-login.txt' \
+  --exclude 'config/credentials.key' \
+  --exclude 'config/.credentials.key.*.tmp' \
   --exclude 'config/env' \
   --exclude '.env' \
   --exclude 'storage/work/' \

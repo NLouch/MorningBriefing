@@ -6,6 +6,6 @@ Admin can create the same local backup. That copy is not disaster recovery.
 
 Off-host destination is deferred: https://github.com/NLouch/MorningBriefing/issues/3
 
-Provider credentials saved in the newsroom are left out of backups. Re-enter them after a restore.
+Provider credentials saved in the newsroom and their key file `config/credentials.key` are left out of backups. Re-enter credentials after a restore. Copy the key file separately if you want to keep it.
 
 Restore rehearsal belongs on staging and has not been done yet.
