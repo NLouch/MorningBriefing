@@ -70,6 +70,7 @@ try {
 
 echo $ran === [] ? "No pending migrations.\n" : ('Applied: ' . implode(', ', $ran) . "\n");
 
+echo 'CLI PHP ', PHP_VERSION, ': ', (new MorningBrief\Infrastructure\Cipher())->describe(), ".\n";
 try {
     foreach (MorningBrief\Infrastructure\CredentialKey::ensureFromFiles($db, $root) as $line) {
         echo ($line['level'] === 'warning' ? '::warning::' : ''), $line['message'], "\n";

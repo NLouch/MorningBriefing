@@ -11,6 +11,7 @@ use MorningBrief\Domain\Budget\Money;
 use MorningBrief\Domain\Security\SsrfGuard;
 use MorningBrief\Http\Request;
 use MorningBrief\Http\Response;
+use MorningBrief\Infrastructure\Cipher;
 use MorningBrief\Infrastructure\Clock;
 use MorningBrief\Infrastructure\CredentialKey;
 use MorningBrief\Infrastructure\CredentialStore;
@@ -133,9 +134,7 @@ final class ProviderSetupTest extends TestCase
         $this->assertStringNotContainsString(self::DUMMY, json_encode($audit));
 
         $manifest = $this->app->backup->create();
-        $blob = base64_decode((string) file_get_contents($this->app->store->resolve($manifest['file'])));
-        $key = hash('sha256', (string) $this->app->config['backup']['encryption_key'], true);
-        $plain = (string) sodium_crypto_secretbox_open(substr($blob, 24), substr($blob, 0, 24), $key);
+        $plain = (string) $this->app->backup->decrypt((string) file_get_contents($this->app->store->resolve($manifest['file'])));
         $this->assertArrayNotHasKey('credentials', json_decode($plain, true)['tables']);
 
         $this->assertStringContainsString('Tick the box', $this->post('remove_credential', ['name' => 'openai'])->body);
@@ -205,8 +204,8 @@ final class ProviderSetupTest extends TestCase
             $this->assertStringNotContainsString('config/local.php', $body);
 
             $manifest = $second->backup->create();
-            $blob = (string) base64_decode((string) file_get_contents($second->store->resolve($manifest['file'])));
-            $plain = (string) sodium_crypto_secretbox_open(substr($blob, 24), substr($blob, 0, 24), hash('sha256', (string) $second->config['backup']['encryption_key'], true));
+            $plain = $second->backup->decrypt((string) file_get_contents($second->store->resolve($manifest['file'])));
+            $this->assertNotNull($plain);
             $this->assertStringNotContainsString($value, $plain);
             $this->assertStringNotContainsString($value, (string) json_encode($this->pdo->query('SELECT redacted_details_json FROM audit_events')->fetchAll()));
 
@@ -338,17 +337,99 @@ final class ProviderSetupTest extends TestCase
         }
     }
 
-    public function testMissingSodiumIsReportedWithoutCreatingAKey(): void
+    public function testMissingCiphersAreReportedWithoutCreatingAKey(): void
     {
         $file = sys_get_temp_dir() . '/mb-missing-' . bin2hex(random_bytes(6));
         foreach (['', 'short-value', str_repeat('k', 40)] as $value) {
             $config = array_replace_recursive($this->app->config, ['credentials' => ['encryption_key' => $value, 'key_file' => $file]]);
-            $log = CredentialKey::report($this->app->db, $config, false);
+            $none = new Cipher(false, false);
+            $log = CredentialKey::report($this->app->db, $config, $none);
             $this->assertSame(['warning'], array_column($log, 'level'));
-            $this->assertStringContainsString('sodium PHP extension is not available', $log[0]['message']);
+            $this->assertStringContainsString('neither the OpenSSL nor the sodium PHP extension', $log[0]['message']);
+            $this->assertFalse(CredentialKey::store($this->app->db, $config, $none)->available());
             $this->assertFileDoesNotExist($file);
         }
-        $this->assertStringContainsString('::warning::', (string) file_get_contents(dirname(__DIR__, 2) . '/bin/staging-setup.php'));
+        $setup = (string) file_get_contents(dirname(__DIR__, 2) . '/bin/staging-setup.php');
+        $this->assertStringContainsString('::warning::', $setup);
+        $this->assertStringContainsString('Cipher())->describe()', $setup);
+    }
+
+    public function testCredentialsWorkWithOpenSslWhenSodiumIsMissing(): void
+    {
+        $dir = sys_get_temp_dir() . '/mb-key-' . bin2hex(random_bytes(6));
+        mkdir($dir, 0700);
+        $file = $dir . '/credentials.key';
+        $cipher = new Cipher(true, false);
+        $this->assertTrue($cipher->openssl);
+        $this->assertFalse($cipher->sodium);
+        $this->assertSame('openssl present, sodium missing, encryption AES-256-GCM via OpenSSL', $cipher->describe());
+        try {
+            $config = array_replace_recursive($this->app->config, ['credentials' => ['encryption_key' => 'short-value', 'key_file' => $file]]);
+            $this->assertSame('created', CredentialKey::ensure($this->app->db, $config, $cipher));
+            $store = CredentialKey::store($this->app->db, $config, $cipher);
+            $this->assertTrue($store->available());
+            $store->put('openai', self::DUMMY);
+            $row = $this->pdo->query('SELECT ciphertext, nonce, key_version FROM credentials')->fetch();
+            $this->assertSame(CredentialStore::AES_VERSION, (int) $row['key_version']);
+            $this->assertSame(12, strlen((string) $row['nonce']));
+            $this->assertSame(strlen(self::DUMMY) + 16, strlen((string) $row['ciphertext']));
+            $this->assertSame(self::DUMMY, $store->reveal('openai'));
+            $this->assertSame(self::DUMMY, CredentialKey::store($this->app->db, $config)->reveal('openai'));
+
+            $key = hash_hkdf('sha256', trim((string) file_get_contents($file)), 32, 'morning-brief-credentials-v2');
+            $stored = (string) $row['ciphertext'];
+            $this->assertSame(self::DUMMY, openssl_decrypt(substr($stored, 0, -16), 'aes-256-gcm', $key, OPENSSL_RAW_DATA, (string) $row['nonce'], substr($stored, -16), 'openai'));
+
+            $store->put('openai', self::DUMMY);
+            $this->assertNotSame($row['nonce'], $this->pdo->query('SELECT nonce FROM credentials')->fetchColumn());
+            $this->assertNull((new CredentialStore($this->app->db, str_repeat('z', 40), [], null, 'config', $cipher))->reveal('openai'));
+            $this->pdo->exec("UPDATE credentials SET name = 'brave'");
+            $this->assertNull($store->reveal('brave'));
+            $this->pdo->exec("UPDATE credentials SET name = 'openai'");
+            $this->pdo->exec('UPDATE credentials SET ciphertext = SUBSTRING(ciphertext, 1, LENGTH(ciphertext) - 1)');
+            $this->assertNull($store->reveal('openai'));
+            $this->pdo->exec("UPDATE credentials SET ciphertext = 'x'");
+            $this->assertNull($store->reveal('openai'));
+            $store->put('openai', self::DUMMY);
+            $this->pdo->exec("UPDATE credentials SET nonce = 'short'");
+            $this->assertNull($store->reveal('openai'));
+            $store->put('openai', self::DUMMY);
+            $this->pdo->exec('UPDATE credentials SET key_version = 9');
+            $this->assertNull($store->reveal('openai'));
+        } finally {
+            if (is_file($file)) {
+                unlink($file);
+            }
+            rmdir($dir);
+        }
+    }
+
+    public function testLegacySodiumCredentialsStayReadable(): void
+    {
+        $sodium = new Cipher(false, true);
+        if (!$sodium->sodium) {
+            $this->markTestSkipped('sodium is unavailable');
+        }
+        $secret = (string) $this->app->config['credentials']['encryption_key'];
+        (new CredentialStore($this->app->db, $secret, [], null, 'config', $sodium))->put('openai', self::DUMMY);
+        $this->assertSame(CredentialStore::SODIUM_VERSION, (int) $this->pdo->query('SELECT key_version FROM credentials')->fetchColumn());
+        $store = $this->app->setup->store();
+        $this->assertSame(self::DUMMY, $store->reveal('openai'));
+        $without = new CredentialStore($this->app->db, $secret, [], null, 'config', new Cipher(true, false));
+        $this->assertNull($without->reveal('openai'));
+        $without->put('openai', self::DUMMY);
+        $this->assertSame(CredentialStore::AES_VERSION, (int) $this->pdo->query('SELECT key_version FROM credentials')->fetchColumn());
+        $this->assertSame(self::DUMMY, $store->reveal('openai'));
+    }
+
+    public function testHealthReportsThisPhpBuildAndItsEncryption(): void
+    {
+        $check = $this->app->health->check()['checks']['encryption'];
+        $this->assertTrue($check['ok']);
+        $this->assertStringContainsString(PHP_VERSION, $check['detail']);
+        $this->assertStringContainsString('AES-256-GCM via OpenSSL', $check['detail']);
+        $this->assertTrue(array_key_exists('ext-openssl', json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/composer.json'), true)['require']));
+        $this->assertArrayNotHasKey('ext-sodium', json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/composer.json'), true)['require']);
     }
 
     public function testRealKeysAreNotPlaceholders(): void
