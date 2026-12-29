@@ -44,7 +44,7 @@
         <header class="admin-top">
             <button class="menu-btn" type="button" data-toggle="#sidebar" aria-controls="sidebar" aria-expanded="false">Menu</button>
             <p><?= $e($now_local ?? '') ?> · Europe/London</p>
-            <?php if (!empty($demo)): ?><span class="pill">Fixture mode</span><?php endif; ?>
+            <?php if (!empty($live_feeds)): ?><span class="pill pill-live">Live-feed run</span><?php elseif (!empty($demo)): ?><span class="pill">Fixture mode</span><?php endif; ?>
             <a href="<?= $e($url('/')) ?>">Listener site</a>
         </header>
         <main id="main" class="admin-content">

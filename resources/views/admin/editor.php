@@ -1,18 +1,28 @@
+<?php $live = !empty($live_feeds); ?>
 <h1>Editorial studio</h1>
 <?php if ($fixture): ?>
     <p class="notice-admin">Fixture mode is on. Any cards below come from labelled synthetic feeds, not real news, and cannot become a published edition.</p>
 <?php endif; ?>
+<?php if ($live): ?><?php include __DIR__ . '/live-feeds.php'; ?><?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?><?php endif; ?>
 <?php if (!empty($error)): ?><p class="error"><?= $e($error) ?></p><?php endif; ?>
 <?php if (!$run): ?>
     <p class="empty">No run is available to review. Selection appears here after a run starts. Nothing is invented to fill the studio.</p>
 <?php elseif ($cards === []): ?>
     <p>Latest run <?= $e($run['public_id']) ?> is <?= $e($run['state']) ?> at stage <?= $e($run['current_stage'] ?? '') ?>.</p>
+    <?php if ($live): ?>
+    <p class="empty">No live stories are stored for this run yet. <a href="<?= $e($url('/admin/runs/' . $run['public_id'])) ?>">Open the run inspector</a> for feed results and rejected articles.</p>
+    <?php else: ?>
     <p class="empty">No story clusters are stored for this run yet. Enable a topic and a feed, then generate a run. Fixture research, a fixture script, fixture audio, fixture assembly, fixture artwork, a fixture package and fixture validation can follow. Fixture material is never published.</p>
     <?php include __DIR__ . '/fixture-preview.php'; ?>
+    <?php endif; ?>
 <?php else: ?>
     <p>Run <?= $e($run['public_id']) ?> · <?= $e($run['local_date'] ?? '') ?> · <?= $e($run['state']) ?> at <?= $e($run['current_stage'] ?? '') ?>.</p>
+    <?php if ($live): ?>
+    <p>Included estimate: <?= (int) $estimated_seconds ?> seconds. Manual include, exclude and reorder are stored as audit events. Hard exclusions and spoiler rules still win. <a href="<?= $e($url('/admin/runs/' . $run['public_id'])) ?>">Open run inspector</a></p>
+    <?php else: ?>
     <p>Included estimate: <?= (int) $estimated_seconds ?> seconds. Manual include, exclude and reorder are stored as audit events. Hard exclusions still win. Fixture material is never published.</p>
     <?php include __DIR__ . '/fixture-preview.php'; ?>
+    <?php endif; ?>
     <ol class="studio-list">
     <?php foreach ($cards as $card): ?>
         <li class="studio-card">
@@ -27,6 +37,9 @@
             <?php foreach (($card['reasons']['reasons'] ?? []) as $reason): ?>
                 <p><?= $e((string) $reason) ?></p>
             <?php endforeach; ?>
+            <?php if ($live && !empty($card['summary'])): ?>
+                <p class="live-summary"><?= $e($card['summary']) ?></p>
+            <?php endif; ?>
             <?php if (!empty($card['claims'])): ?>
                 <h3>Research claims</h3>
                 <ul class="plain">
@@ -42,7 +55,11 @@
                 <?php foreach ($card['articles'] as $article): ?>
                     <li>
                         <?= $e($article['publisher'] ?? '') ?> ·
+                        <?php if ($live): ?>
+                        <a href="<?= $e($article['original_url'] ?: $article['canonical_url']) ?>" target="_blank" rel="noopener noreferrer"><?= $e($article['title']) ?></a>
+                        <?php else: ?>
                         <a href="<?= $e($article['canonical_url']) ?>" rel="noreferrer"><?= $e($article['title']) ?></a>
+                        <?php endif; ?>
                         <?php if (!empty($article['published_at'])): ?> · <?= $e(substr((string) $article['published_at'], 0, 16)) ?><?php endif; ?>
                     </li>
                 <?php endforeach; ?>

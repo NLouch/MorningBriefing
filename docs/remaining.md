@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This slice runs test checks on the fixture package. Fixture material is never published.
+This slice adds live-feed runs, which ingest and select real news from Nik’s own feeds and then stop for review. Fixture material and live-feed runs are never published.
 
 Still required before release:
 
@@ -9,7 +9,7 @@ Still required before release:
 - Production cutover from the holding page, after staging login works
 - Staging folder and database
 - Setup wizard for credentials, voices, pricing and budget
-- Live feed ingest against Nik’s chosen sources
+- Scheduled live ingest and live research beyond the manual live-feed run
 - Wider Brave search after credentials, budget and setup
 - Live TTS, generated artwork and its compositor, and verified assembly
 - Production packaging and validation of audio, artwork, chapters, transcript and the candidate feed

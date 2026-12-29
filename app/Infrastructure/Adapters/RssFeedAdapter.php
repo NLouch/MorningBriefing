@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace MorningBrief\Infrastructure\Adapters;
 
+use MorningBrief\Infrastructure\Http\FeedFetchException;
 use MorningBrief\Infrastructure\Http\SafeHttpClient;
 
 final class RssFeedAdapter implements ProviderAdapter
 {
+    public const MAX_LIVE_ITEMS = 60;
+    public const DEFAULT_TIMEOUT = 6.0;
+
     public function __construct(
         private readonly SafeHttpClient $http,
         private readonly FeedParser $parser = new FeedParser(),
@@ -71,16 +75,38 @@ final class RssFeedAdapter implements ProviderAdapter
             if (!empty($request['last_modified'])) {
                 $headers['If-Modified-Since'] = (string) $request['last_modified'];
             }
-            $response = $this->http->request('GET', $url, $headers);
+            $timeout = isset($request['timeout']) ? (float) $request['timeout'] : self::DEFAULT_TIMEOUT;
+            try {
+                $response = $this->http->fetchFeed($url, $headers, $timeout);
+            } catch (FeedFetchException $e) {
+                return AdapterResult::blocked($e->errorCode, $e->getMessage());
+            } catch (\InvalidArgumentException $e) {
+                return AdapterResult::blocked('feed_blocked', 'This feed address cannot be fetched. ' . $e->getMessage());
+            }
             $status = $response['status'];
             $headersOut = $response['headers'];
             if ($status === 304) {
-                return new AdapterResult(true, ['items' => [], 'not_modified' => true, 'etag' => $request['etag'] ?? null], ['http_status' => 304]);
+                return new AdapterResult(true, ['items' => [], 'not_modified' => true, 'etag' => $request['etag'] ?? null, 'status' => 304], ['http_status' => 304]);
             }
-            if ($status >= 400) {
-                return AdapterResult::blocked('feed_http_' . $status, 'Feed request failed.');
+            if ($status < 200 || $status >= 300) {
+                return new AdapterResult(false, ['status' => $status], [], 'feed_http_' . $status, 'The feed server answered with HTTP ' . $status . '.');
             }
-            $xml = $response['body'];
+            try {
+                $items = $this->parser->parse($response['body'], self::MAX_LIVE_ITEMS, true);
+            } catch (\Throwable $e) {
+                return new AdapterResult(false, ['status' => $status], [], 'feed_invalid', $e->getMessage() . ' Check that the address is an RSS or Atom feed.');
+            }
+            foreach ($items as &$item) {
+                $item['url'] = $this->absoluteLink($response['url'], $item['url']);
+            }
+            unset($item);
+            return new AdapterResult(true, [
+                'items' => $items,
+                'etag' => isset($headersOut['etag']) ? mb_substr($headersOut['etag'], 0, 255) : null,
+                'last_modified' => isset($headersOut['last-modified']) ? mb_substr($headersOut['last-modified'], 0, 80) : null,
+                'status' => $status,
+                'fixture' => false,
+            ], ['item_count' => count($items)]);
         }
         $items = $this->parser->parse($xml);
         return new AdapterResult(true, [
@@ -90,6 +116,31 @@ final class RssFeedAdapter implements ProviderAdapter
             'status' => $status,
             'fixture' => $fixture,
         ], ['item_count' => count($items)]);
+    }
+
+    private function absoluteLink(string $base, string $link): string
+    {
+        $link = trim($link);
+        if ($link === '') {
+            return '';
+        }
+        $parts = parse_url($base);
+        $origin = $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+        if (str_starts_with($link, '//')) {
+            $link = $parts['scheme'] . ':' . $link;
+        } elseif (str_starts_with($link, '/')) {
+            $link = $origin . $link;
+        } elseif (preg_match('#^[a-z][a-z0-9+.-]*:#i', $link) !== 1) {
+            $path = (string) ($parts['path'] ?? '/');
+            $link = $origin . (substr($path, 0, (int) strrpos($path, '/') + 1) ?: '/') . $link;
+        }
+        $linkParts = parse_url($link);
+        $scheme = strtolower((string) ($linkParts['scheme'] ?? ''));
+        if (($scheme !== 'http' && $scheme !== 'https') || empty($linkParts['host']) || isset($linkParts['user'])) {
+            return '';
+        }
+        $link = str_replace(' ', '%20', $link);
+        return strlen($link) > 1000 ? '' : $link;
     }
 
     public function healthCheck(): AdapterResult

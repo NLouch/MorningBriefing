@@ -25,6 +25,12 @@ final class AdapterFactory
         return new RssFeedAdapter($this->http, new FeedParser(), $fixtureXml, $catalog);
     }
 
+    /** Real public RSS/Atom fetching. This is the only live adapter a live-feed run may use. */
+    public function liveFeed(): RssFeedAdapter
+    {
+        return new RssFeedAdapter($this->http, new FeedParser());
+    }
+
     public function search(): ProviderAdapter
     {
         if ($this->useFixtures() || ($this->config['providers']['brave']['api_key'] ?? '') === '') {

@@ -22,6 +22,10 @@ On-host FFmpeg is not planned. CloudConvert is the primary assembler and Translo
 
 Enabled feeds are ingested before any wider search. Fixture mode reads labelled synthetic feeds and skips publisher hosts. Selection clusters articles, scores them with recorded components, and stores inspectable cards. Manual include, exclude and reorder cannot override a hard exclusion. Fixture research stores claims tied only to those supplied URLs. A fixture script repeats those stored claims and cites no others. Fixture synthesis stores a labelled tone for each script line. Fixture assembly joins those tones into one labelled file. Fixture artwork then draws a labelled test cover from the branding snapshot and the edition date. Fixture packaging gathers those artifacts, a transcript and chapter timings into a private, unpublished test bundle. Fixture validation then checks that bundle and stores a private test report. The publish stage refuses any run that carries fixture material. A fixture run started before its cutoff judges the synthetic feed dates as if the cutoff had arrived. Story `last_reported_at` advances only after publication.
 
+## Live-feed runs
+
+`runs.feed_mode` records when a run is queued whether it is a fixture, standard or live-feed run. A live-feed run is started by hand, reads only enabled real RSS and Atom feeds through `AdapterFactory::liveFeed()`, and stops after selection in `awaiting_approval`. Research and every later stage are refused for it. Feed fetches are guarded against SSRF on each redirect, limited in size and time, and share a 12-second budget. Fixture and real articles are selected separately.
+
 ## Publication
 
 Automatic publication is disabled. This slice can ingest, select, research, script, synthesise, assemble, draw artwork for, package and validate fixture items. It does not create a finished episode.

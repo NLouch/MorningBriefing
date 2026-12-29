@@ -128,6 +128,28 @@ final class SettingsService
         return $this->db->pdo()->query('SELECT * FROM sources ORDER BY id')->fetchAll();
     }
 
+    /** @return array<int, list<int>> Topic ids mapped to each source id. */
+    public function sourceTopics(): array
+    {
+        $map = [];
+        foreach ($this->db->pdo()->query('SELECT source_id, topic_id FROM source_topics ORDER BY source_id, topic_id')->fetchAll() as $row) {
+            $map[(int) $row['source_id']][] = (int) $row['topic_id'];
+        }
+        return $map;
+    }
+
+    /** @param list<int> $topicIds */
+    public function setSourceTopics(int $sourceId, array $topicIds): void
+    {
+        $known = array_map('intval', array_column($this->topics(), 'id'));
+        $pdo = $this->db->pdo();
+        $pdo->prepare('DELETE FROM source_topics WHERE source_id = ?')->execute([$sourceId]);
+        $insert = $pdo->prepare('INSERT INTO source_topics (source_id, topic_id, weight) VALUES (?, ?, 1)');
+        foreach (array_unique(array_intersect(array_map('intval', $topicIds), $known)) as $topicId) {
+            $insert->execute([$sourceId, $topicId]);
+        }
+    }
+
     /** @return list<array<string, mixed>> */
     public function exclusions(): array
     {
