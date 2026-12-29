@@ -36,7 +36,7 @@ final class ScriptService
         if ($existing->fetchColumn()) {
             return [
                 'state' => 'succeeded',
-                'progress' => ['segments' => $this->segmentCount($runId), 'fixture' => true, 'note' => 'The stored fixture script was reused. Fixture audio, artwork and packaging can follow. Validation and publication stay blocked.'],
+                'progress' => ['segments' => $this->segmentCount($runId), 'fixture' => true, 'note' => 'The stored fixture script was reused. Fixture audio, artwork, packaging and validation can follow. Fixture material is never published.'],
             ];
         }
 
@@ -58,7 +58,7 @@ final class ScriptService
             'progress' => [
                 'segments' => count($draft['segments']),
                 'fixture' => true,
-                'note' => 'A fixture script was stored from the research claims only. It is synthetic test material, not a programme. Fixture audio, artwork and packaging can follow. Validation and publication stay blocked.',
+                'note' => 'A fixture script was stored from the research claims only. It is synthetic test material, not a programme. Fixture audio, artwork, packaging and validation can follow. Fixture material is never published.',
             ],
         ];
     }

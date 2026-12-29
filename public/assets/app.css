@@ -91,15 +91,21 @@ input { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); ba
 .fixture-artwork figcaption { color: var(--admin-muted); font-size: 0.875rem; font-weight: 600; }
 .fixture-assembly { display: grid; gap: 0.75rem; min-width: 0; }
 .fixture-assembly audio { display: block; width: 100%; max-width: 32rem; }
-.fixture-package { display: grid; gap: 0.75rem; min-width: 0; border-top: 1px solid #d7dee5; padding-top: 1rem; }
+.fixture-package, .fixture-validation { display: grid; gap: 0.75rem; min-width: 0; border-top: 1px solid #d7dee5; padding-top: 1rem; }
 .fixture-package-links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
 .fixture-details { border: 1px solid #d7dee5; border-radius: 10px; min-width: 0; }
 .fixture-details summary { cursor: pointer; font-weight: 600; padding: 0.65rem 0.9rem; min-height: 44px; }
 .fixture-lines { list-style: none; margin: 0; padding: 0 0.9rem 0.9rem; display: grid; gap: 0.65rem; max-height: 24rem; overflow-y: auto; }
 .fixture-lines li { display: grid; gap: 0.1rem; overflow-wrap: anywhere; }
 .fixture-time { color: var(--admin-muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.fixture-check-summary { font-weight: 600; }
+.fixture-validation .is-pass > strong, .fixture-check-summary.is-pass { color: #1d6b3a; }
+.fixture-validation .is-fail > strong, .fixture-check-summary.is-fail { color: #a32020; }
+ul.fixture-checks:not(.fixture-lines) { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.fixture-checks li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 0.75rem; overflow-wrap: anywhere; }
 @media (min-width: 768px) {
   .fixture-preview { padding: 1.25rem; }
+  .fixture-lines.fixture-checks li { grid-template-columns: 4.5rem minmax(0, 1fr); gap: 0.75rem; }
   .fixture-lines li { grid-template-columns: 11rem minmax(0, 1fr); gap: 1rem; }
   .fixture-preview-body.has-artwork { grid-template-columns: auto minmax(0, 1fr); gap: 1.5rem; }
   .fixture-artwork { width: 15rem; }

@@ -66,8 +66,18 @@ EXPECTED_ECDSA="SHA256:6xfEgxr6v3pAdUbL4A8rIOI3DTjrz3IK03cfAU1j900"
 
 mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
-ssh-keyscan -p "$PORT" -T 15 "$HOST" > "$HOME/.ssh/known_hosts.scan"
-if [ ! -s "$HOME/.ssh/known_hosts.scan" ]; then
+scanned=0
+for attempt in 1 2 3 4; do
+  if ssh-keyscan -p "$PORT" -T 15 "$HOST" > "$HOME/.ssh/known_hosts.scan" && [ -s "$HOME/.ssh/known_hosts.scan" ]; then
+    scanned=1
+    break
+  fi
+  if [ "$attempt" -lt 4 ]; then
+    echo "Could not read the SSH host key from $HOST:$PORT (attempt $attempt of 4). Retrying."
+    sleep $((attempt * 5))
+  fi
+done
+if [ "$scanned" -ne 1 ]; then
   echo "::error::Could not read the SSH host key from $HOST:$PORT."
   exit 1
 fi
@@ -289,6 +299,20 @@ else
   fi
   remote "touch $(printf '%q' "$PACKAGE_STAMP")"
   echo "Staging packaging pass finished."
+fi
+
+# One validation pass for runs that previously stopped at blocked validation.
+VALIDATE_STAMP="${PATH_private}/storage/worker-validate.stamp"
+if remote "test -f $(printf '%q' "$VALIDATE_STAMP")"; then
+  echo "Staging validation pass already completed. Skipping."
+else
+  echo "Requeueing blocked validation and running the worker once."
+  if ! remote "cd $(printf '%q' "${PATH_private}") && $(printf '%q' "$PHP83") bin/requeue-validate.php && $(printf '%q' "$PHP83") bin/worker.php --max-seconds=120"; then
+    echo "::error::Staging validation pass failed."
+    exit 1
+  fi
+  remote "touch $(printf '%q' "$VALIDATE_STAMP")"
+  echo "Staging validation pass finished."
 fi
 
 echo "Holding folder listing is not modified by this script."

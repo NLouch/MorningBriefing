@@ -23,6 +23,7 @@
                 <?php if (isset($progress['duration_ms']) && isset($progress['assembly_artifact_id'])): ?>fixture assembly <?= (int) $progress['duration_ms'] ?>ms<?php endif; ?>
                 <?php if (isset($progress['artwork_artifact_id'], $progress['width'], $progress['height'])): ?>fixture artwork <?= (int) $progress['width'] ?>×<?= (int) $progress['height'] ?><?php endif; ?>
                 <?php if (isset($progress['package_artifact_id'])): ?>fixture package · <?= (int) ($progress['chapters'] ?? 0) ?> chapters · <?= (int) ($progress['transcript_lines'] ?? 0) ?> transcript lines<?php endif; ?>
+                <?php if (isset($progress['validation_artifact_id'])): ?>fixture checks passed <?= (int) ($progress['checks_passed'] ?? 0) ?> of <?= (int) ($progress['checks_total'] ?? 0) ?><?php endif; ?>
             </p>
         <?php endif; ?>
     </li>

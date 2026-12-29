@@ -28,6 +28,10 @@ final class StagingWorkerOnceGuardTest extends TestCase
         $this->assertStringContainsString('worker-artwork.stamp', $source);
         $this->assertStringContainsString('bin/requeue-package.php', $source);
         $this->assertStringContainsString('worker-package.stamp', $source);
+        $this->assertStringContainsString('bin/requeue-validate.php', $source);
+        $this->assertStringContainsString('worker-validate.stamp', $source);
+        $this->assertStringContainsString('for attempt in 1 2 3 4; do', $source);
+        $this->assertStringContainsString('::error::Could not read the SSH host key from $HOST:$PORT.', $source);
         $this->assertStringContainsString('app bin config database resources storage vendor', $source);
         $this->assertStringContainsString('morning-brief/staging', $source);
         $this->assertStringContainsString('Refusing to deploy PHP onto the live holding folder.', $source);

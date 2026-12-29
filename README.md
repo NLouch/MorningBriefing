@@ -24,7 +24,7 @@ php -S 127.0.0.1:8080 -t public public/router.php
 
 Open `http://127.0.0.1:8080/login`.
 
-Fixture adapters are used when provider keys are absent. In fixture mode, enabled feeds whose host matches a file in `resources/fixtures/feeds/` are read locally. Those items are synthetic test material. Fixture research stores claims from that source text only. A fixture script repeats those stored claims. Fixture synthesis stores a labelled tone for each script line. Fixture assembly joins those tones into one labelled file. Fixture artwork draws a labelled test cover from the branding settings and the edition date. Fixture packaging gathers the audio, cover, transcript and chapter timings into one labelled test bundle. No paid call is made from this preview. Automatic publication is disabled.
+Fixture adapters are used when provider keys are absent. In fixture mode, enabled feeds whose host matches a file in `resources/fixtures/feeds/` are read locally. Those items are synthetic test material. Fixture research stores claims from that source text only. A fixture script repeats those stored claims. Fixture synthesis stores a labelled tone for each script line. Fixture assembly joins those tones into one labelled file. Fixture artwork draws a labelled test cover from the branding settings and the edition date. Fixture packaging gathers the audio, cover, transcript and chapter timings into one labelled test bundle. Fixture validation runs test checks on that bundle. Fixture material is never published. No paid call is made from this preview. Automatic publication is disabled.
 
 ## Tests
 

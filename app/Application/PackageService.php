@@ -47,7 +47,7 @@ final class PackageService
         $runId = (int) $unit['run_id'];
         $existing = $this->packageForRun($runId);
         if ($existing !== null) {
-            return $this->succeeded($existing, 'The stored fixture package was reused. It is labelled test material. Validation and publication stay blocked.');
+            return $this->succeeded($existing, 'The stored fixture package was reused. It is labelled test material. Fixture validation can follow. Fixture material is never published.');
         }
 
         $assembly = $this->assemble->assemblyForRun($runId);
@@ -173,7 +173,7 @@ final class PackageService
         if ($stored === null) {
             return $this->failed('package_store_failed', 'The fixture package could not be stored.');
         }
-        return $this->succeeded($stored, 'A labelled fixture package now references the fixture audio, cover, transcript and chapter timings. It is test material. Validation and publication stay blocked.');
+        return $this->succeeded($stored, 'A labelled fixture package now references the fixture audio, cover, transcript and chapter timings. Fixture validation can follow. Fixture material is never published.');
     }
 
     public function requeueBlocked(): int
