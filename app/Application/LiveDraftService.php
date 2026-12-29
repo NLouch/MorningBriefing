@@ -41,6 +41,7 @@ final class LiveDraftService
         private readonly Logger $logger,
         private readonly string $appKey,
         private readonly ?SourceEnricher $enricher = null,
+        private readonly ?WeatherService $weather = null,
     ) {
     }
 
@@ -105,7 +106,7 @@ final class LiveDraftService
                 $calls[] = $this->size('research', $i, count($batch), LiveDraftContent::researchInstructions() . LiveDraftContent::researchInput($batch) . $extra, $plan, $prices['research']);
             }
         }
-        $scriptInput = LiveDraftContent::scriptInstructions() . str_repeat('x', self::SCRIPT_CHARS_PER_STORY * count($plan['stories']));
+        $scriptInput = LiveDraftContent::scriptInstructions() . str_repeat('x', self::SCRIPT_CHARS_PER_STORY * count($plan['stories']) + (isset($plan['weather']) ? 1500 : 0));
         $calls[] = $this->size('script', 0, count($plan['stories']), $scriptInput, $plan, $prices['script']);
 
         foreach (['research', 'script'] as $role) {
@@ -211,7 +212,11 @@ final class LiveDraftService
             $stories[] = ['id' => (int) $row['id'], 'key' => 's' . (count($stories) + 1), 'public_id' => (string) $row['public_id'], 'title' => (string) $row['canonical_title'], 'classification' => (string) $row['classification'], 'sources' => $sources];
         }
         $date = \DateTimeImmutable::createFromFormat('!Y-m-d', (string) ($run['local_date'] ?? '')) ?: $this->clock->nowIn('Europe/London');
+        $weather = $this->weather?->active();
+        $style = ['tone' => (string) ($format['tone'] ?? 'warm_professional'), 'humour' => (string) ($format['humour'] ?? 'light')];
         return [
+            'style' => $style,
+            'min_minutes' => max(1, min($minutes, (int) ($format['min_minutes'] ?? 10))),
             'stories' => $stories,
             'skipped' => $skipped,
             'date' => $date->format('Y-m-d'),
@@ -223,7 +228,7 @@ final class LiveDraftService
             'wpm' => $wpm,
             'target_words' => $minutes * $wpm,
             'version' => 2,
-        ];
+        ] + ($weather === null ? [] : ['weather' => ['location' => $weather, 'timezone' => (string) ($programme['timezone'] ?? 'Europe/London')]]);
     }
 
     private function size(string $role, int $batch, int $stories, string $input, array $plan, ?array $price): array
@@ -385,6 +390,24 @@ final class LiveDraftService
             $this->db->pdo()->prepare('UPDATE live_drafts SET plan_json = ?, updated_at = ? WHERE id = ?')->execute([self::json($plan), $this->db->now(), $draft['id']]);
             return;
         }
+        if ($next['role'] === 'script' && isset($plan['weather']) && !isset($plan['weather']['result']) && $this->researched($draft) !== []) {
+            $result = $this->weather === null
+                ? ['status' => 'skipped', 'reason' => 'Weather is unavailable.']
+                : $this->weather->forDraft($plan['weather']['location'], $plan['date'], $plan['weather']['timezone']);
+            if ($result['status'] === 'ok') {
+                $text = implode(' ', array_column($result['packet']['claims'], 'assertion'));
+                if ((new Exclusions())->evaluate($text, $this->settings->exclusions())['blocked']) {
+                    unset($result['packet']);
+                    $result = ['status' => 'skipped', 'reason' => 'The forecast matched an exclusion rule.'] + $result;
+                }
+            }
+            $plan['weather']['result'] = $result;
+            $this->db->pdo()->prepare('UPDATE live_drafts SET plan_json = ?, updated_at = ? WHERE id = ?')->execute([self::json($plan), $this->db->now(), $draft['id']]);
+            $this->audit->record((int) $draft['confirmed_by'], 'weather.' . ($result['status'] === 'ok' ? 'fetched' : 'skipped'), 'run', $this->publicRunId((int) $draft['run_id']), [
+                'provider' => 'metoffice', 'plan' => 'free', 'cost_micros' => 0, 'reason' => $result['reason'] ?? null,
+            ]);
+            return;
+        }
         $this->sendCall($draft, $next);
     }
 
@@ -409,6 +432,7 @@ final class LiveDraftService
             if ($stories === []) {
                 throw new \UnexpectedValueException('Research found no usable claims, so no script was written.');
             }
+            $stories = self::withWeather($plan, $stories);
             $input = LiveDraftContent::scriptInput($plan, $stories);
             $payload = OpenAiResponses::request($model, 'live_script', LiveDraftContent::scriptInstructions(), $input, LiveDraftContent::scriptSchema($stories), $call['max_output_tokens']);
         }
@@ -517,7 +541,7 @@ final class LiveDraftService
                 }
                 return;
             }
-            $script = LiveDraftContent::script($output, $draft['plan'], $this->researched($draft), $rules);
+            $script = LiveDraftContent::script($output, $draft['plan'], self::withWeather($draft['plan'], $this->researched($draft)), $rules);
             $this->storeScript($draft, $call, $script);
         } catch (\UnexpectedValueException $e) {
             $this->setCall((int) $call['id'], 'failed');
@@ -599,6 +623,19 @@ final class LiveDraftService
         $pdo->prepare('UPDATE runs SET current_stage = ?, heartbeat_at = ? WHERE id = ?')->execute([$stage, $now, $runId]);
     }
 
+    private static function withWeather(array $plan, array $stories): array
+    {
+        $packet = $plan['weather']['result']['packet'] ?? null;
+        return is_array($packet) && $stories !== [] ? [...$stories, $packet] : $stories;
+    }
+
+    /** Research packets for the run, plus the weather item when one was used. */
+    public function packets(int $runId): array
+    {
+        $draft = $this->forRun($runId);
+        return $draft === null ? [] : self::withWeather($draft['plan'], $this->researched($draft));
+    }
+
     private function researched(array $draft): array
     {
         $stmt = $this->db->pdo()->prepare('SELECT story_id, packet_json FROM research_packets WHERE run_id = ?');
@@ -674,7 +711,7 @@ final class LiveDraftService
             'draft' => $draft,
             'eligible' => $this->eligible($run),
             'progress' => $this->progress($runId),
-            'packets' => $draft === null ? [] : $this->researched($draft),
+            'packets' => $draft === null ? [] : self::withWeather($draft['plan'], $this->researched($draft)),
             'spend' => $draft === null ? ['committed' => 0, 'reserved' => 0] : $this->gate->spend($runId),
             'mock' => $this->openai->isMock(),
         ];

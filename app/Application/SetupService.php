@@ -130,6 +130,12 @@ final class SetupService
         return $out;
     }
 
+    /** @return array<string, mixed> */
+    public function weather(): array
+    {
+        return (array) $this->settings->get('weather');
+    }
+
     public function profileId(string $role): ?int
     {
         $kind = Providers::ROLES[$role]['kind'] ?? '';
@@ -434,6 +440,9 @@ final class SetupService
                     $missing[$key] = $label;
                 }
             }
+        }
+        if ($role === 'weather' && WeatherService::location((array) $this->settings->get('weather')) === null) {
+            $missing['location'] = 'Weather location';
         }
         if ($def['paid'] && $this->price($role) === null) {
             $missing['price'] = 'Estimated price';

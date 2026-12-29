@@ -2,7 +2,7 @@
 <h1>Run inspector</h1>
 <p><?= $e($run['public_id']) ?> · <?= $e($run['state']) ?></p>
 <?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?>
-<?php if ($live): ?><?php include __DIR__ . '/live-audio.php'; ?><?php endif; ?>
+<?php if ($live): ?><?php include __DIR__ . '/finish.php'; ?><?php include __DIR__ . '/live-audio.php'; ?><?php endif; ?>
 <?php include __DIR__ . ($live ? '/live-feeds.php' : '/fixture-preview.php'); ?>
 <?php if ($live): ?><?php include __DIR__ . '/live-draft.php'; ?><?php endif; ?>
 <ol class="timeline">

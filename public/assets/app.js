@@ -108,19 +108,188 @@ if (liveAudio) {
         label.textContent = "Progress updates stopped. Reload this page to continue.";
         return;
       }
-      label.textContent = "Reconnecting to continue audio…";
+      label.textContent = "Reconnecting to continue…";
       setTimeout(tick, 5000 * failures);
     }
   };
   setTimeout(tick, 300);
 }
 
-const livePlayer = document.getElementById("live-audio-player");
-if (livePlayer) {
-  document.querySelectorAll("[data-seek]").forEach((button) => {
-    button.addEventListener("click", () => {
-      livePlayer.currentTime = Number(button.dataset.seek) / 1000;
-      livePlayer.play().catch(() => {});
+document.querySelectorAll("[data-seek]").forEach((button) => {
+  const player = document.getElementById(button.dataset.player || "live-audio-player");
+  if (!player) return;
+  button.addEventListener("click", () => {
+    player.currentTime = Number(button.dataset.seek) / 1000;
+    player.play().catch(() => {});
+  });
+});
+
+document.querySelectorAll("[data-copy]").forEach((button) => {
+  const field = document.querySelector(button.dataset.copy);
+  if (!field) return;
+  button.addEventListener("click", async () => {
+    field.select();
+    try {
+      await navigator.clipboard.writeText(field.value);
+      button.textContent = "Copied";
+    } catch (error) {
+      button.textContent = "Press Ctrl+C to copy";
+    }
+  });
+});
+
+const root = document.querySelector("[data-player-root]");
+if (root) {
+  const audio = root.querySelector("audio");
+  const now = root.querySelector("[data-now-playing]");
+  const errorBox = root.querySelector("[data-player-error]");
+  const speed = root.querySelector("[data-speed]");
+  const restart = root.querySelector("[data-restart]");
+  const chapters = [...root.querySelectorAll("[data-chapter-map] li")].map((li) => ({ id: li.dataset.id, start: Number(li.dataset.start), title: li.textContent }));
+  const chapterButtons = [...document.querySelectorAll("[data-chapter]")];
+  const lines = [...document.querySelectorAll("[data-line]")];
+  const follow = document.querySelector("[data-follow]");
+  const asked = Number(new URLSearchParams(window.location.search).get("t"));
+  const start = asked > 0 ? asked : Number(root.dataset.resume);
+  let lastSaved = start;
+  let currentLine = null;
+
+  const applyStart = () => {
+    if (start > 0 && audio.currentTime === 0) audio.currentTime = start / 1000;
+    update();
+  };
+  if (audio.readyState >= 1) applyStart();
+  else audio.addEventListener("loadedmetadata", applyStart, { once: true });
+
+  const index = () => {
+    const ms = audio.currentTime * 1000;
+    let i = 0;
+    chapters.forEach((c, n) => { if (c.start <= ms + 50) i = n; });
+    return i;
+  };
+  const update = () => {
+    const c = chapters[index()];
+    if (c && now.textContent !== c.title) {
+      now.textContent = c.title;
+      chapterButtons.forEach((b) => {
+        if (b.dataset.chapter === c.id) b.setAttribute("aria-current", "true");
+        else b.removeAttribute("aria-current");
+      });
+    }
+    if (lines.length) {
+      const ms = audio.currentTime * 1000;
+      let line = null;
+      for (const l of lines) {
+        if (Number(l.dataset.line) <= ms + 50) line = l;
+        else break;
+      }
+      if (line !== currentLine) {
+        if (currentLine) currentLine.classList.remove("is-current");
+        if (line) {
+          line.classList.add("is-current");
+          if (follow && follow.checked && !line.hidden) line.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+        currentLine = line;
+      }
+    }
+  };
+  const save = (completed = false) => {
+    const position = Math.round(audio.currentTime * 1000);
+    if (!completed && (position === lastSaved || position === 0)) return;
+    lastSaved = position;
+    const body = new URLSearchParams({ _csrf: root.dataset.csrf, position_ms: String(position), completed: completed ? "1" : "" });
+    fetch(root.dataset.progress, { method: "POST", body, headers: { Accept: "application/json" }, credentials: "same-origin", keepalive: true }).catch(() => {});
+  };
+  audio.addEventListener("timeupdate", () => {
+    update();
+    if (!audio.paused && Math.abs(audio.currentTime * 1000 - lastSaved) >= 15000) save();
+  });
+  audio.addEventListener("seeked", update);
+  audio.addEventListener("pause", () => { if (!audio.ended) save(); });
+  audio.addEventListener("ended", () => save(true));
+  audio.addEventListener("play", () => { restart.hidden = false; });
+  window.addEventListener("pagehide", () => { if (!audio.paused) save(); });
+  audio.addEventListener("error", () => { errorBox.hidden = false; });
+  root.querySelector("[data-retry]").addEventListener("click", () => {
+    errorBox.hidden = true;
+    audio.load();
+    audio.play().catch(() => {});
+  });
+  root.querySelectorAll("[data-skip]").forEach((b) => b.addEventListener("click", () => {
+    audio.currentTime = Math.max(0, Math.min(audio.duration || Infinity, audio.currentTime + Number(b.dataset.skip)));
+  }));
+  const step = (dir) => {
+    let i = index();
+    if (dir < 0 && audio.currentTime * 1000 - chapters[i].start < 3000) i -= 1;
+    if (dir > 0) i += 1;
+    const c = chapters[Math.max(0, Math.min(chapters.length - 1, i))];
+    if (c) audio.currentTime = c.start / 1000;
+  };
+  root.querySelectorAll("[data-chapter-step]").forEach((b) => b.addEventListener("click", () => step(Number(b.dataset.chapterStep))));
+  restart.addEventListener("click", () => {
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+  });
+  try {
+    const stored = localStorage.getItem("mb-speed");
+    if (stored && [...speed.options].some((o) => o.value === stored)) speed.value = stored;
+  } catch (error) {}
+  const applySpeed = () => { audio.defaultPlaybackRate = Number(speed.value); audio.playbackRate = Number(speed.value); };
+  applySpeed();
+  speed.addEventListener("change", () => {
+    applySpeed();
+    try { localStorage.setItem("mb-speed", speed.value); } catch (error) {}
+  });
+  document.querySelectorAll("[data-play-episode]").forEach((b) => {
+    b.addEventListener("click", () => { audio.paused ? audio.play().catch(() => {}) : audio.pause(); });
+    audio.addEventListener("play", () => { b.textContent = "Pause"; });
+    audio.addEventListener("pause", () => { b.textContent = "Continue listening"; });
+  });
+  if ("mediaSession" in navigator && "MediaMetadata" in window) {
+    audio.addEventListener("play", () => {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: root.dataset.title, artist: root.dataset.show, album: root.dataset.show, artwork: [{ src: new URL(root.dataset.art, location.href).href, sizes: "600x600" }] });
+      const set = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch (error) {} };
+      set("seekbackward", () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
+      set("seekforward", () => { audio.currentTime += 30; });
+      set("previoustrack", () => step(-1));
+      set("nexttrack", () => step(1));
     });
+  }
+}
+
+const transcript = document.querySelector("[data-transcript]");
+if (transcript) {
+  const search = transcript.querySelector("[data-transcript-search]");
+  const empty = transcript.querySelector("[data-transcript-empty]");
+  search.addEventListener("input", () => {
+    const q = search.value.trim().toLowerCase();
+    let any = false;
+    transcript.querySelectorAll(".transcript-chapter").forEach((chapter) => {
+      let shown = false;
+      chapter.querySelectorAll("[data-line]").forEach((line) => {
+        line.hidden = q !== "" && !line.textContent.toLowerCase().includes(q);
+        shown = shown || !line.hidden;
+      });
+      chapter.hidden = !shown;
+      any = any || shown;
+    });
+    empty.hidden = any;
   });
 }
+
+document.querySelectorAll("[data-feedback]").forEach((box) => {
+  const status = box.querySelector("[data-feedback-status]");
+  box.querySelectorAll("[data-dimension]").forEach((b) => b.addEventListener("click", async () => {
+    const undo = b.getAttribute("aria-pressed") === "true";
+    const body = new URLSearchParams({ _csrf: box.dataset.csrf, episode: box.dataset.episode, dimension: b.dataset.dimension, value: undo ? "undo" : b.dataset.value });
+    try {
+      const response = await fetch(box.dataset.feedback, { method: "POST", body, headers: { Accept: "application/json" }, credentials: "same-origin" });
+      if (!response.ok) throw new Error("feedback");
+      box.querySelectorAll(`[data-dimension="${b.dataset.dimension}"]`).forEach((o) => o.setAttribute("aria-pressed", "false"));
+      if (!undo) b.setAttribute("aria-pressed", "true");
+      status.textContent = undo ? "Feedback removed." : "Thanks. Your feedback is saved.";
+    } catch (error) {
+      status.textContent = "Feedback could not be saved. Try again.";
+    }
+  }));
+});

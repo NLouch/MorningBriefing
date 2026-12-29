@@ -57,3 +57,8 @@ function fake_openai_completed(string $id, array $output, int $in = 1000, int $o
         'usage' => ['input_tokens' => $in, 'output_tokens' => $out, 'total_tokens' => $in + $out],
     ];
 }
+
+function fake_openai_image(): array
+{
+    return ['created' => time(), 'data' => [['b64_json' => base64_encode((string) file_get_contents(__DIR__ . '/fake-art.jpg'))]], 'usage' => ['input_tokens' => 120, 'output_tokens' => 1000]];
+}

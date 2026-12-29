@@ -69,10 +69,14 @@ return [
             'api_key' => (string) $env('METOFFICE_API_KEY', ''),
             'latitude' => (string) $env('METOFFICE_LATITUDE', ''),
             'longitude' => (string) $env('METOFFICE_LONGITUDE', ''),
+            // Ignored outside local and test environments.
+            'mock_url' => (string) $env('METOFFICE_MOCK_URL', ''),
         ],
         'cloudconvert' => [
             'api_key' => (string) $env('CLOUDCONVERT_API_KEY', ''),
             'region' => (string) $env('CLOUDCONVERT_REGION', 'eu-central'),
+            // Ignored outside local and test environments.
+            'mock_url' => (string) $env('CLOUDCONVERT_MOCK_URL', ''),
         ],
         'transloadit' => [
             'key' => (string) $env('TRANSLOADIT_KEY', ''),

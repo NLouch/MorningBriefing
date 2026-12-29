@@ -49,9 +49,14 @@ final class HealthService
         $pct = ($free && $total) ? (int) round(($free / $total) * 100) : null;
         $checks['disk'] = ['ok' => $pct === null || $pct >= 20, 'detail' => $pct === null ? 'unknown' : $pct . '% free'];
         $checks['https_url'] = ['ok' => str_starts_with((string) $this->config['url'], 'https://') || ($this->config['env'] ?? '') !== 'production', 'detail' => $this->config['url']];
+        $checks['images'] = [
+            'ok' => \MorningBrief\Domain\Artwork\EpisodeCover::available(),
+            'detail' => \MorningBrief\Domain\Artwork\EpisodeCover::available() ? 'GD with FreeType is available for cover art.' : 'GD with FreeType is missing. Covers use the plain fallback.',
+        ];
+        $mastered = (int) $this->db->pdo()->query("SELECT COUNT(*) FROM artifacts WHERE kind = 'episode_master'")->fetchColumn();
         $checks['assembly'] = [
-            'ok' => false,
-            'detail' => 'Unverified. On-host FFmpeg is not planned. CloudConvert/Transloadit need a real test job.',
+            'ok' => $mastered > 0,
+            'detail' => $mastered > 0 ? 'CloudConvert has mastered audio for this app.' : 'Unverified. CloudConvert mastering has not completed a job yet.',
         ];
         $checks['adapters'] = $this->adapters->status();
         $checks['auto_publish'] = ['ok' => true, 'detail' => 'disabled'];

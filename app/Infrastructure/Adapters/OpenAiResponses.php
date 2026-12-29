@@ -62,8 +62,19 @@ final class OpenAiResponses
         return $this->send($key, 'GET', '/responses/' . rawurlencode($id), null);
     }
 
+    public static function imageRequest(string $model, string $prompt): array
+    {
+        return ['model' => $model, 'prompt' => $prompt, 'n' => 1, 'size' => '1024x1024', 'quality' => 'medium', 'output_format' => 'jpeg'];
+    }
+
+    /** Image generation is synchronous, so it gets a longer timeout. @return array{status:int,json:array<string,mixed>,sent:bool} */
+    public function image(#[\SensitiveParameter] string $key, array $payload): array
+    {
+        return $this->send($key, 'POST', '/images/generations', (string) json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), 150);
+    }
+
     /** @return array{status:int,json:array<string,mixed>,sent:bool} */
-    private function send(#[\SensitiveParameter] string $key, string $method, string $path, ?string $body): array
+    private function send(#[\SensitiveParameter] string $key, string $method, string $path, ?string $body, int $timeout = self::TIMEOUT): array
     {
         $url = $this->baseUrl . $path;
         if ($this->transport !== null) {
@@ -79,7 +90,7 @@ final class OpenAiResponses
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => self::TIMEOUT,
+            CURLOPT_TIMEOUT => $timeout,
             CURLOPT_NOSIGNAL => true,
             CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $key, 'Content-Type: application/json'],
         ]);

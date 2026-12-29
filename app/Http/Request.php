@@ -16,6 +16,7 @@ final class Request
         public readonly array $cookies,
         public readonly array $route = [],
         public readonly string $rawBody = '',
+        public readonly array $files = [],
     ) {
     }
 
@@ -46,13 +47,14 @@ final class Request
             $_SERVER,
             $_COOKIE,
             [],
-            $raw
+            $raw,
+            $_FILES
         );
     }
 
     public function withRoute(array $route): self
     {
-        return new self($this->method, $this->path, $this->query, $this->post, $this->server, $this->cookies, $route, $this->rawBody);
+        return new self($this->method, $this->path, $this->query, $this->post, $this->server, $this->cookies, $route, $this->rawBody, $this->files);
     }
 
     public function ip(): string

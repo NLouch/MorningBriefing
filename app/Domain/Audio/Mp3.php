@@ -14,7 +14,7 @@ final class Mp3
     /**
      * Strips tags and metadata frames and checks that the bytes are a complete 44.1 kHz MP3 stream.
      *
-     * @return array{frames:string,count:int,channels:int,bitrate:int,duration_ms:int,header:string}
+     * @return array{frames:string,count:int,channels:int,bitrate:int,duration_ms:int,header:string,cbr:bool}
      * @throws \UnexpectedValueException
      */
     public static function parse(string $bytes): array
@@ -34,6 +34,7 @@ final class Mp3
         $bitrate = 0;
         $header = '';
         $sound = false;
+        $cbr = true;
         while ($pos < $length) {
             if ($length - $pos < 4) {
                 self::bad();
@@ -63,6 +64,8 @@ final class Mp3
                 $header = substr($bytes, $pos, 4);
             } elseif ($mode !== $channels) {
                 self::bad();
+            } elseif ($rate !== $bitrate) {
+                $cbr = false;
             }
             if (!$sound && trim(substr($bytes, $pos + 4, $side), "\0") !== '') {
                 $sound = true;
@@ -80,6 +83,7 @@ final class Mp3
             'bitrate' => $bitrate,
             'duration_ms' => self::ms($count),
             'header' => $header,
+            'cbr' => $cbr,
         ];
     }
 

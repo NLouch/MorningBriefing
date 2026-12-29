@@ -11,6 +11,7 @@
             <?php if (\MorningBrief\Domain\Setup\Providers::ROLES[$role]['paid']): ?>
                 <li>Estimate: <?= $o['price'] ? '£' . $e(\MorningBrief\Domain\Budget\Money::exactGbp((int) $o['price']['estimate_micros'])) . ' per call' : 'not set' ?></li>
             <?php endif; ?>
+            <?php if ($role === 'weather'): ?><li>Cost: free plan, up to 360 calls per day</li><?php endif; ?>
             <?php if ($o['check'] !== []): ?><li>Last test: <?= $e((string) ($o['check']['message'] ?? '')) ?></li><?php endif; ?>
         </ul>
         <?php if ($o['missing'] !== []): ?>

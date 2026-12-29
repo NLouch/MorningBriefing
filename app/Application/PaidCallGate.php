@@ -49,7 +49,7 @@ final class PaidCallGate
         return $this->reserveWith($role, $runId, $requestKey, $proposedMicros, null);
     }
 
-    private function reserveWith(string $role, int $runId, string $requestKey, ?int $proposedMicros, ?int $draftId, bool $audio = false): array
+    private function reserveWith(string $role, int $runId, string $requestKey, ?int $proposedMicros, ?int $draftId, bool|string $audio = false): array
     {
         $pdo = $this->db->pdo();
         $key = hash('sha256', $role . ':' . $requestKey);
@@ -114,23 +114,38 @@ final class PaidCallGate
         return $this->reserveWith('tts', $runId, $requestKey, $micros, $audioId, true);
     }
 
-    private function checkDraft(string $role, int $runId, int $draftId, int $micros, bool $audio): array
+    /** Readiness preview for confirming mastering or cover art on a live-feed run. It never authorises a call. */
+    public function previewFinish(string $role, int $runId, int $micros): array
     {
-        $table = $audio ? 'live_audio' : 'live_drafts';
+        return $this->evaluate($role, $runId, $micros, false, 'finish');
+    }
+
+    /** Reserves one sized mastering or image call of an episode finish the owner has confirmed. */
+    public function reserveFinish(string $role, int $runId, int $finishId, string $requestKey, int $micros): array
+    {
+        return $this->reserveWith($role, $runId, $requestKey, $micros, $finishId, 'finish');
+    }
+
+    private function checkDraft(string $role, int $runId, int $draftId, int $micros, bool|string $audio): array
+    {
+        $table = $audio === 'finish' ? 'live_finishes' : ($audio ? 'live_audio' : 'live_drafts');
         $stmt = $this->db->pdo()->prepare("SELECT ceiling_micros, spent_before_micros FROM {$table} WHERE id = ? AND run_id = ? AND state = 'active' FOR UPDATE");
         $stmt->execute([$draftId, $runId]);
         $draft = $stmt->fetch();
+        if ($draft === false && $audio === 'finish') {
+            return ['allowed' => false, 'reasons' => ['finish_unconfirmed' => 'Finishing was not confirmed for this run.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
+        }
         if ($draft === false && $audio) {
             return ['allowed' => false, 'reasons' => ['audio_unconfirmed' => 'Audio was not confirmed for this run.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
         }
         if ($draft === false) {
             return ['allowed' => false, 'reasons' => ['draft_unconfirmed' => 'Live research and scripting were not confirmed for this run.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
         }
-        $decision = $this->evaluate($role, $runId, $micros, false, $audio ? 'audio' : true);
+        $decision = $this->evaluate($role, $runId, $micros, false, $audio === 'finish' ? 'finish' : ($audio ? 'audio' : true));
         $spend = $this->spend($runId);
         $used = $spend['committed'] + $spend['reserved'] - (int) $draft['spent_before_micros'];
         if ($micros < 1 || $used + $micros > (int) $draft['ceiling_micros']) {
-            $decision['reasons']['draft_ceiling'] = $audio ? 'This call would go over the amount confirmed for this audio.' : 'This call would go over the amount confirmed for this draft.';
+            $decision['reasons']['draft_ceiling'] = $audio === 'finish' ? 'This call would go over the amount confirmed for finishing this episode.' : ($audio ? 'This call would go over the amount confirmed for this audio.' : 'This call would go over the amount confirmed for this draft.');
             $decision['allowed'] = false;
         }
         return $decision;
@@ -209,7 +224,7 @@ final class PaidCallGate
     private function evaluate(string $role, ?int $runId, ?int $proposedMicros, bool $dryRun, bool|string $liveDraft = false): array
     {
         $def = Providers::ROLES[$role] ?? null;
-        $allowedRoles = $liveDraft === 'audio' ? ['tts'] : ['research', 'script'];
+        $allowedRoles = match ($liveDraft) { 'audio' => ['tts'], 'finish' => ['cloudconvert', 'image'], default => ['research', 'script'] };
         if ($def === null || !$def['paid'] || ($liveDraft && !in_array($role, $allowedRoles, true))) {
             return ['allowed' => false, 'reasons' => ['unknown_provider' => 'This is not a paid provider.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
         }

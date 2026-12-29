@@ -1,5 +1,24 @@
 <h1>Topics</h1>
 <p>Starting topics are seeded disabled. Enable a topic only when you want it used. Include terms are matched against ingested titles and excerpts.</p>
+<details class="setup-card">
+    <summary>Add a topic</summary>
+    <form method="post" class="stack">
+        <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+        <input type="hidden" name="create" value="1">
+        <label>Name <input name="name" maxlength="120" required></label>
+        <label>Priority
+            <select name="priority">
+                <?php foreach (['optional', 'preferred', 'essential'] as $priority): ?><option value="<?= $priority ?>"><?= $priority ?></option><?php endforeach; ?>
+            </select>
+        </label>
+        <label>Policy
+            <select name="daily_policy"><option value="daily">daily</option><option value="significant">only significant</option></select>
+        </label>
+        <label>Include terms <input name="include_terms"></label>
+        <label class="check"><input type="checkbox" name="enabled" value="1" checked> <span>Enabled</span></label>
+        <button type="submit">Add topic</button>
+    </form>
+</details>
 <?php foreach ($topics as $topic): ?>
     <?php
         $terms = [];

@@ -48,8 +48,8 @@ final class CredentialStore
         if (!$this->available()) {
             throw new \RuntimeException((string) $this->problem);
         }
-        if ($value === '' || strlen($value) > 2000) {
-            throw new \InvalidArgumentException('A credential must be between 1 and 2000 characters.');
+        if ($value === '' || strlen($value) > 8000) {
+            throw new \InvalidArgumentException('A credential must be between 1 and 8000 characters.');
         }
         if ($this->aesKey !== null) {
             ['nonce' => $nonce, 'ciphertext' => $cipher] = $this->cipher->sealAes($value, $name, $this->aesKey);
