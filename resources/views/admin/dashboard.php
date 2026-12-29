@@ -8,6 +8,10 @@
             <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
             <button type="submit">Generate episode</button>
         </form>
+        <form method="post" action="<?= $e($url('/admin/runs/live')) ?>">
+            <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+            <button type="submit" class="text-btn">Start live-feed run</button>
+        </form>
         <form method="post" action="<?= $e($url('/admin/worker')) ?>">
             <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
             <button type="submit">Run worker now</button>
@@ -30,6 +34,7 @@
         <p>No run yet. Generate an episode to enqueue a durable run. Paid stages stay blocked until setup.</p>
     <?php else: ?>
         <p>Run <?= $e($run['public_id']) ?> is <?= $e($run['state']) ?>.</p>
+        <?php if (\MorningBrief\Domain\Pipeline\FeedMode::isLiveFeeds($run)): ?><p class="muted-admin">Live-feed run: real news, stopping after selection.</p><?php endif; ?>
         <p><a href="<?= $e($url('/admin/runs/' . $run['public_id'])) ?>">Open run inspector</a></p>
         <?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?>
     <?php endif; ?>

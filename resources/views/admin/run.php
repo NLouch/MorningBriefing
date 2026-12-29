@@ -1,7 +1,8 @@
+<?php $live = !empty($live_feeds); ?>
 <h1>Run inspector</h1>
 <p><?= $e($run['public_id']) ?> · <?= $e($run['state']) ?></p>
 <?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?>
-<?php include __DIR__ . '/fixture-preview.php'; ?>
+<?php include __DIR__ . ($live ? '/live-feeds.php' : '/fixture-preview.php'); ?>
 <ol class="timeline">
 <?php foreach ($stages as $stage): ?>
     <li>
@@ -29,6 +30,24 @@
     </li>
 <?php endforeach; ?>
 </ol>
+<?php if ($live && !empty($selections)): ?>
+    <h2>Live stories</h2>
+    <p><a href="<?= $e($url('/admin/editor')) ?>">Open editorial studio</a></p>
+    <ol class="studio-list">
+    <?php foreach ($selections as $card): ?>
+        <li class="studio-card">
+            <p class="kicker">Rank <?= (int) $card['rank'] ?> · score <?= $e((string) $card['score']) ?> · <?= (int) $card['included'] ? 'Included' : 'Not included' ?></p>
+            <h2><?= $e($card['canonical_title']) ?></h2>
+            <?php if (!empty($card['reasons']['reasons'][0])): ?><p class="muted-admin"><?= $e((string) $card['reasons']['reasons'][0]) ?></p><?php endif; ?>
+            <ul class="plain">
+                <?php foreach ($card['articles'] as $article): ?>
+                    <li><?= $e($article['publisher'] ?? '') ?> · <a href="<?= $e($article['original_url'] ?: $article['canonical_url']) ?>" target="_blank" rel="noopener noreferrer"><?= $e($article['title']) ?></a><?php if (!empty($article['published_at'])): ?> · <?= $e(substr((string) $article['published_at'], 0, 16)) ?> UTC<?php endif; ?></li>
+                <?php endforeach; ?>
+            </ul>
+        </li>
+    <?php endforeach; ?>
+    </ol>
+<?php endif; ?>
 <?php if (!empty($rejections)): ?>
     <h2>Ingest rejections</h2>
     <ul class="plain">
@@ -37,7 +56,7 @@
         <?php endforeach; ?>
     </ul>
 <?php endif; ?>
-<?php if (!empty($selections)): ?>
+<?php if (!$live && !empty($selections)): ?>
     <p><a href="<?= $e($url('/admin/editor')) ?>">Open editorial studio</a></p>
     <?php foreach ($selections as $card): ?>
         <?php if (empty($card['claims'])) { continue; } ?>

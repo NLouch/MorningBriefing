@@ -9,12 +9,14 @@ use MorningBrief\Domain\Editorial\Clustering;
 use MorningBrief\Domain\Editorial\Exclusions;
 use MorningBrief\Domain\Editorial\Ranking;
 use MorningBrief\Domain\Editorial\TopicMatcher;
+use MorningBrief\Domain\Pipeline\FeedMode;
 use MorningBrief\Infrastructure\Database;
 use MorningBrief\Infrastructure\Uuid;
 
 final class SelectionService
 {
     public const RANKING_VERSION = 'ranking-v1';
+    public const MAX_LIVE_CANDIDATES = 150;
 
     public function __construct(
         private readonly Database $db,
@@ -49,7 +51,13 @@ final class SelectionService
             (int) ($lookback['first_run_hours'] ?? 24),
             (int) ($lookback['catch_up_cap_hours'] ?? 72),
         );
-        $articles = $this->candidateArticles($window['start'], $window['cutoff']);
+        $feedMode = (string) $edition['feed_mode'];
+        $live = $feedMode === FeedMode::LIVE_FEEDS;
+        $articles = $this->candidateArticles($window['start'], $window['cutoff'], $feedMode);
+        if ($live) {
+            $articles = array_slice($articles, -self::MAX_LIVE_CANDIDATES);
+        }
+        $sourceTopics = $live ? $this->settings->sourceTopics() : [];
         $rules = $this->settings->exclusions();
         $eligible = [];
         foreach ($articles as $article) {
@@ -65,6 +73,20 @@ final class SelectionService
         }
 
         $clusters = $this->clustering->cluster($eligible);
+        if ($live) {
+            foreach ($clusters as &$cluster) {
+                // Keep live stories apart from fixture stories with the same headline.
+                $cluster['fingerprint'] = hash('sha256', FeedMode::LIVE_FEEDS . ':' . $cluster['fingerprint']);
+                $mapped = [];
+                foreach ($cluster['articles'] as $article) {
+                    foreach ($sourceTopics[(int) ($article['source_id'] ?? 0)] ?? [] as $topicId) {
+                        $mapped[$topicId] = true;
+                    }
+                }
+                $cluster['mapped_topic_ids'] = array_keys($mapped);
+            }
+            unset($cluster);
+        }
         $topicRows = $this->settings->topics();
         $format = $this->settings->get('format') ?? [];
         $budgetSeconds = $this->timeBudgetSeconds($format);
@@ -116,6 +138,24 @@ final class SelectionService
         }
 
         $sourceGap = $includedCount > 0 && count($sourcesUsed) <= 1;
+        if ($live) {
+            $note = count($clusters) === 0
+                ? 'No eligible live articles fell inside the lookback window. Check the feed results and rejected articles.'
+                : sprintf('Selected %d of %d live stories for review in the editorial studio.%s', $includedCount, count($clusters), $sourceGap ? ' Included stories currently share one source.' : '');
+            if ($includedCount === 0 && $clusters !== []) {
+                $note .= ' Enable a topic, or map your feeds to an enabled topic, to auto-select stories.';
+            }
+            return ['state' => 'succeeded', 'progress' => [
+                'clusters' => count($clusters),
+                'included' => $includedCount,
+                'budget_seconds' => $budgetSeconds,
+                'used_seconds' => $used,
+                'ranking_version' => self::RANKING_VERSION,
+                'source_gap' => $sourceGap,
+                'feed_mode' => FeedMode::LIVE_FEEDS,
+                'note' => mb_substr($note, 0, 255),
+            ]];
+        }
         return ['state' => 'succeeded', 'progress' => [
             'clusters' => count($clusters),
             'included' => $includedCount,
@@ -143,7 +183,7 @@ final class SelectionService
         $cards = $stmt->fetchAll();
         foreach ($cards as &$card) {
             $articles = $this->db->pdo()->prepare(
-                'SELECT a.title, a.canonical_url, a.publisher, a.published_at, a.allowed_excerpt
+                'SELECT a.title, a.canonical_url, a.original_url, a.publisher, a.published_at, a.allowed_excerpt
                  FROM story_articles sa JOIN articles a ON a.id = sa.article_id
                  WHERE sa.story_id = ? ORDER BY a.published_at ASC, a.id ASC'
             );
@@ -205,7 +245,7 @@ final class SelectionService
                  VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)'
             )->execute([
                 $public,
-                $cluster['title'],
+                mb_substr($cluster['title'], 0, 255),
                 $cluster['articles'][0]['allowed_excerpt'] ?? null,
                 'emerging',
                 $now,
@@ -229,8 +269,7 @@ final class SelectionService
                  VALUES (?, ?, ?, ?, ?, ?)'
             )->execute([$story['id'], $article['id'], 1, 'report', $now, 'cluster']);
         }
-        $text = $cluster['title'] . ' ' . implode(' ', array_map(static fn (array $a): string => (string) ($a['allowed_excerpt'] ?? ''), $cluster['articles']));
-        foreach ($this->topics->match($text, $topicRows) as $topicMatch) {
+        foreach ($this->topicMatches($cluster, $topicRows) as $topicMatch) {
             $this->db->pdo()->prepare('INSERT IGNORE INTO story_topics (story_id, topic_id, relevance) VALUES (?, ?, ?)')
                 ->execute([$story['id'], $topicMatch['topic_id'], $topicMatch['score']]);
         }
@@ -261,8 +300,7 @@ final class SelectionService
      */
     private function scoreCluster(array $cluster, array $story, array $topicRows, \DateTimeImmutable $cutoff): array
     {
-        $text = $cluster['title'] . ' ' . implode(' ', array_map(static fn (array $a): string => (string) ($a['allowed_excerpt'] ?? ''), $cluster['articles']));
-        $matches = $this->topics->match($text, $topicRows);
+        $matches = $this->topicMatches($cluster, $topicRows);
         $sourceIds = [];
         $hosts = [];
         $published = [];
@@ -309,7 +347,7 @@ final class SelectionService
         if ($matches === []) {
             $reasons[] = 'No enabled topic matched this cluster.';
         } else {
-            $reasons[] = 'Matched topic: ' . $matches[0]['name'] . '.';
+            $reasons[] = 'Matched topic: ' . $matches[0]['name'] . (!empty($matches[0]['mapped']) ? ' (mapped from the feed).' : '.');
         }
         if ($independent > 1) {
             $reasons[] = 'Independent corroborating sources are present.';
@@ -337,6 +375,36 @@ final class SelectionService
         ];
     }
 
+    /**
+     * @param array<string, mixed> $cluster
+     * @param list<array<string, mixed>> $topicRows
+     * @return list<array<string, mixed>>
+     */
+    private function topicMatches(array $cluster, array $topicRows): array
+    {
+        $text = $cluster['title'] . ' ' . implode(' ', array_map(static fn (array $a): string => (string) ($a['allowed_excerpt'] ?? ''), $cluster['articles']));
+        $matches = $this->topics->match($text, $topicRows);
+        $mapped = $cluster['mapped_topic_ids'] ?? [];
+        if ($mapped === []) {
+            return $matches;
+        }
+        $seen = array_fill_keys(array_column($matches, 'topic_id'), true);
+        foreach ($topicRows as $topic) {
+            $id = (int) $topic['id'];
+            if (isset($seen[$id]) || !in_array($id, $mapped, true) || (isset($topic['enabled']) && !(int) $topic['enabled'])) {
+                continue;
+            }
+            $matches[] = [
+                'topic_id' => $id,
+                'score' => 0.5,
+                'priority' => (string) ($topic['priority'] ?? 'optional'),
+                'name' => (string) ($topic['name'] ?? ''),
+                'mapped' => true,
+            ];
+        }
+        return $matches;
+    }
+
     /** @param array<string, mixed> $format */
     private function timeBudgetSeconds(array $format): int
     {
@@ -347,17 +415,25 @@ final class SelectionService
     }
 
     /** @return list<array<string, mixed>> */
-    private function candidateArticles(\DateTimeImmutable $start, \DateTimeImmutable $cutoff): array
+    private function candidateArticles(\DateTimeImmutable $start, \DateTimeImmutable $cutoff, string $feedMode): array
     {
         $stmt = $this->db->pdo()->prepare(
-            'SELECT a.*, s.host, s.quality_tier, s.priority AS source_priority
+            'SELECT a.*, s.host, s.quality_tier, s.priority AS source_priority, s.enabled AS source_enabled
              FROM articles a
              LEFT JOIN sources s ON s.id = a.source_id
              WHERE a.published_at IS NULL OR (a.published_at >= ? AND a.published_at <= ?)
              ORDER BY a.published_at ASC, a.id ASC'
         );
         $stmt->execute([$start->format('Y-m-d H:i:s.u'), $cutoff->format('Y-m-d H:i:s.u')]);
-        return $stmt->fetchAll();
+        $wantFixture = $feedMode === FeedMode::FIXTURE;
+        return array_values(array_filter($stmt->fetchAll(), static function (array $article) use ($wantFixture, $feedMode): bool {
+            $meta = json_decode((string) ($article['metadata_json'] ?? '{}'), true) ?: [];
+            $isFixture = !empty($meta['fixture']) || FeedMode::isFixtureHost((string) ($article['host'] ?? $article['canonical_url']));
+            if ($isFixture !== $wantFixture) {
+                return false;
+            }
+            return $feedMode !== FeedMode::LIVE_FEEDS || (int) ($article['source_enabled'] ?? 0) === 1;
+        }));
     }
 
     /** @param array<string, mixed> $row */
@@ -388,7 +464,7 @@ final class SelectionService
     /** @return array<string, mixed> */
     private function editionForRun(int $runId): array
     {
-        $stmt = $this->db->pdo()->prepare('SELECT e.* FROM editions e JOIN runs r ON r.edition_id = e.id WHERE r.id = ?');
+        $stmt = $this->db->pdo()->prepare('SELECT e.*, r.feed_mode FROM editions e JOIN runs r ON r.edition_id = e.id WHERE r.id = ?');
         $stmt->execute([$runId]);
         $row = $stmt->fetch();
         if ($row === false) {

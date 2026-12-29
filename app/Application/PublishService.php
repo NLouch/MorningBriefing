@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MorningBrief\Application;
 
+use MorningBrief\Domain\Pipeline\FeedMode;
 use MorningBrief\Infrastructure\Adapters\AdapterFactory;
 use MorningBrief\Infrastructure\Database;
 
@@ -25,6 +26,18 @@ final class PublishService
      */
     public function publish(array $unit): array
     {
+        $mode = $this->db->pdo()->prepare('SELECT feed_mode FROM runs WHERE id = ?');
+        $mode->execute([(int) $unit['run_id']]);
+        if (FeedMode::isLiveFeeds($mode->fetch() ?: [])) {
+            return [
+                'state' => 'blocked',
+                'error' => 'live_feeds_not_publishable',
+                'progress' => [
+                    'feed_mode' => FeedMode::LIVE_FEEDS,
+                    'note' => 'Live-feed runs stop after selection and are never published. No episode was created.',
+                ],
+            ];
+        }
         if ($this->isFixtureRun((int) $unit['run_id'])) {
             return [
                 'state' => 'blocked',

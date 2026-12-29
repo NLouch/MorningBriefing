@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MorningBrief\Application;
 
+use MorningBrief\Domain\Pipeline\FeedMode;
 use MorningBrief\Domain\Pipeline\RunState;
 use MorningBrief\Domain\Pipeline\Stages;
 use MorningBrief\Infrastructure\Adapters\AdapterFactory;
@@ -39,7 +40,9 @@ final class WorkerService
         $deadline = time() + max(1, $maxSeconds);
         $processed = 0;
         while (time() < $deadline) {
-            $unit = $this->claim();
+            // Leave a live-feed ingest for the next pass when too little time remains for its feed budget.
+            $allowLiveIngest = $processed === 0 || ($deadline - time()) >= (int) ceil(IngestService::LIVE_BUDGET_SECONDS) + 2;
+            $unit = $this->claim($allowLiveIngest);
             if ($unit === null) {
                 break;
             }
@@ -50,19 +53,20 @@ final class WorkerService
     }
 
     /** @return array<string, mixed>|null */
-    private function claim(): ?array
+    private function claim(bool $allowLiveIngest = true): ?array
     {
         $pdo = $this->db->pdo();
         $pdo->beginTransaction();
         try {
             $now = $this->db->now();
             $stmt = $pdo->query(
-                "SELECT s.*, r.state AS run_state, r.mode, r.public_id AS run_public_id, r.edition_id
+                "SELECT s.*, r.state AS run_state, r.mode, r.feed_mode, r.public_id AS run_public_id, r.edition_id
                  FROM stage_runs s
                  JOIN runs r ON r.id = s.run_id
                  WHERE s.state IN ('pending', 'retry_wait')
                    AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= UTC_TIMESTAMP(6))
-                   AND r.state IN ('queued', 'running', 'waiting_retry')
+                   AND r.state IN ('queued', 'running', 'waiting_retry')"
+                   . ($allowLiveIngest ? '' : " AND NOT (r.feed_mode = 'live_feeds' AND s.stage_key = 'ingest')") . "
                  ORDER BY s.id ASC
                  LIMIT 1
                  FOR UPDATE"
@@ -95,6 +99,10 @@ final class WorkerService
     {
         $stage = (string) $unit['stage_key'];
         try {
+            if (FeedMode::isLiveFeeds($unit)) {
+                $this->executeLiveFeeds($unit, $stage);
+                return;
+            }
             $result = match ($stage) {
                 'plan' => $this->plan($unit),
                 'ingest' => $this->ingest($unit),
@@ -119,6 +127,36 @@ final class WorkerService
             $this->finish($unit, 'failed', 'stage_exception', ['message' => 'Stage failed']);
             $this->failRun((int) $unit['run_id'], 'stage_exception', 'A stage failed. See the run inspector.');
         }
+    }
+
+    /**
+     * Live-feed runs only ingest and select. They never reach search, research or any later stage.
+     *
+     * @param array<string, mixed> $unit
+     */
+    private function executeLiveFeeds(array $unit, string $stage): void
+    {
+        $result = match ($stage) {
+            'plan' => $this->plan($unit),
+            'ingest' => $this->ingest($unit),
+            'discover' => ['state' => 'succeeded', 'progress' => ['searches' => 0, 'note' => 'Wider search is off for live-feed runs. Only your enabled feeds are used.']],
+            'select' => $this->select($unit),
+            default => ['state' => 'blocked', 'error' => 'live_feeds_selection_only', 'progress' => [
+                'note' => 'Live-feed runs stop after selection. No research, audio or publication runs.',
+            ]],
+        };
+        $result['progress'] = ($result['progress'] ?? []) + ['feed_mode' => FeedMode::LIVE_FEEDS];
+        $this->finish($unit, $result['state'], $result['error'] ?? null, $result['progress']);
+        if ($result['state'] !== 'succeeded') {
+            $this->failRun((int) $unit['run_id'], (string) ($result['error'] ?? 'live_feeds_failed'), (string) ($result['progress']['note'] ?? 'The live-feed run stopped.'));
+            return;
+        }
+        if ($stage === 'select') {
+            $this->db->pdo()->prepare('UPDATE runs SET state = ?, current_stage = ?, completed_at = ?, error_code = NULL, error_summary = NULL WHERE id = ?')
+                ->execute([RunState::AWAITING_APPROVAL, 'select', $this->db->now(), $unit['run_id']]);
+            return;
+        }
+        $this->advance($unit, $stage);
     }
 
     /** @param array<string, mixed> $unit @return array{state:string,progress?:array<string,mixed>,error?:string} */

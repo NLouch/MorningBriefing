@@ -7,12 +7,19 @@ namespace MorningBrief\Application;
 use MorningBrief\Domain\Editorial\ArticleWindow;
 use MorningBrief\Domain\Editorial\CanonicalUrl;
 use MorningBrief\Domain\Editorial\Exclusions;
+use MorningBrief\Domain\Pipeline\FeedMode;
 use MorningBrief\Infrastructure\Adapters\AdapterFactory;
+use MorningBrief\Infrastructure\Adapters\AdapterResult;
+use MorningBrief\Infrastructure\Adapters\RssFeedAdapter;
 use MorningBrief\Infrastructure\Clock;
 use MorningBrief\Infrastructure\Database;
 
 final class IngestService
 {
+    /** Seconds all feeds of one run may take together, leaving room inside the dashboard's 20-second pass. */
+    public const LIVE_BUDGET_SECONDS = 12.0;
+    public const LIVE_FEED_TIMEOUT = 5.0;
+
     public function __construct(
         private readonly Database $db,
         private readonly SettingsService $settings,
@@ -21,6 +28,7 @@ final class IngestService
         private readonly ArticleWindow $window = new ArticleWindow(),
         private readonly CanonicalUrl $canonical = new CanonicalUrl(),
         private readonly Exclusions $exclusions = new Exclusions(),
+        private readonly float $liveBudgetSeconds = self::LIVE_BUDGET_SECONDS,
     ) {
     }
 
@@ -30,7 +38,14 @@ final class IngestService
      */
     public function ingest(array $unit): array
     {
+        if (FeedMode::isLiveFeeds($unit)) {
+            return $this->ingestLive($unit);
+        }
         $sources = array_values(array_filter($this->settings->sources(), static fn (array $s): bool => (int) $s['enabled'] === 1));
+        if ($this->adapters->useFixtures()) {
+            // Real feeds belong to live-feed runs and are left alone by fixture runs.
+            $sources = array_values(array_filter($sources, static fn (array $s): bool => FeedMode::isFixtureHost((string) $s['normalized_url'])));
+        }
         if ($sources === []) {
             return ['state' => 'succeeded', 'progress' => ['sources' => 0, 'note' => 'No enabled feeds. Paid or scraped sources stay off until added.']];
         }
@@ -49,15 +64,25 @@ final class IngestService
         $rejected = 0;
         $failed = 0;
         $fixture = $this->adapters->useFixtures();
+        $budgetEnd = microtime(true) + $this->liveBudgetSeconds;
 
         foreach ($sources as $source) {
             $started = hrtime(true);
-            $result = $adapter->execute([
+            $request = [
                 'url' => $source['normalized_url'],
                 'etag' => $source['etag'],
                 'last_modified' => $source['last_modified'],
                 'fixture_anchor' => $window['cutoff']->format('Y-m-d H:i:s'),
-            ], hash('sha256', 'feed:' . $source['id'] . ':' . $unit['run_id']));
+            ];
+            $key = hash('sha256', 'feed:' . $source['id'] . ':' . $unit['run_id']);
+            if ($fixture) {
+                $result = $adapter->execute($request, $key);
+            } else {
+                $remaining = $budgetEnd - microtime(true);
+                $result = $remaining < 0.5
+                    ? AdapterResult::blocked('feed_budget', 'Not fetched: this run used up its feed time budget.')
+                    : $this->fetchLive($request['url'], $request, $key, min(self::LIVE_FEED_TIMEOUT, $remaining));
+            }
             $elapsed = (int) ((hrtime(true) - $started) / 1_000_000);
             $status = (int) ($result->data['status'] ?? ($result->ok ? 200 : 0));
             $this->recordIngest((int) $unit['run_id'], (int) $source['id'], (string) $source['normalized_url'], $status, $elapsed, $result->errorCode, [
@@ -74,7 +99,7 @@ final class IngestService
                 continue;
             }
             foreach ($result->data['items'] as $item) {
-                $outcome = $this->storeItem((int) $unit['run_id'], $source, $item, $rules, $window);
+                $outcome = $this->storeItem((int) $unit['run_id'], $source, $item, $rules, $window, $fixture);
                 if ($outcome === 'saved') {
                     $saved++;
                 } elseif ($outcome === 'rejected') {
@@ -99,12 +124,154 @@ final class IngestService
     }
 
     /**
+     * Fetches the enabled real feeds for a live-feed run within one shared time budget.
+     *
+     * @param array<string, mixed> $unit
+     * @return array{state:string,progress:array<string,mixed>,error?:string}
+     */
+    private function ingestLive(array $unit): array
+    {
+        $runId = (int) $unit['run_id'];
+        $sources = [];
+        $fixtureSkipped = 0;
+        foreach ($this->settings->sources() as $source) {
+            if ((int) $source['enabled'] !== 1) {
+                continue;
+            }
+            if (FeedMode::isFixtureHost((string) $source['normalized_url'])) {
+                $fixtureSkipped++;
+                continue;
+            }
+            $sources[] = $source;
+        }
+        if ($sources === []) {
+            return ['state' => 'blocked', 'error' => 'no_live_feeds', 'progress' => [
+                'sources' => 0,
+                'fixture_sources_skipped' => $fixtureSkipped,
+                'feed_mode' => FeedMode::LIVE_FEEDS,
+                'note' => 'No real feeds are enabled. Add and enable an RSS or Atom feed on the Sources page.',
+            ]];
+        }
+
+        $edition = $this->editionForRun($runId);
+        $lookback = $this->settings->get('lookback') ?? [];
+        $window = $this->window->resolve(
+            new \DateTimeImmutable((string) $edition['cutoff_at'], new \DateTimeZone('UTC')),
+            $this->lastSuccessfulCutoff(),
+            (int) ($lookback['first_run_hours'] ?? 24),
+            (int) ($lookback['catch_up_cap_hours'] ?? 72),
+        );
+        $rules = $this->settings->exclusions();
+        $totals = ['saved' => 0, 'rejected' => 0, 'duplicate' => 0];
+        $failed = 0;
+        $budgetEnd = microtime(true) + $this->liveBudgetSeconds;
+
+        foreach ($sources as $source) {
+            $started = hrtime(true);
+            $remaining = $budgetEnd - microtime(true);
+            $url = (string) $source['normalized_url'];
+            $result = $remaining < 0.5
+                ? AdapterResult::blocked('feed_budget', 'Not fetched: this run used up its feed time budget.')
+                : $this->fetchLive($url, ['url' => $url], hash('sha256', 'feed:' . $source['id'] . ':' . $runId), min(self::LIVE_FEED_TIMEOUT, $remaining));
+            $elapsed = (int) ((hrtime(true) - $started) / 1_000_000);
+            $counts = ['saved' => 0, 'rejected' => 0, 'duplicate' => 0];
+            $newest = null;
+            if ($result->ok) {
+                foreach ($result->data['items'] ?? [] as $item) {
+                    $published = $item['published_at'] ?? null;
+                    if (is_string($published) && ($newest === null || $published > $newest)) {
+                        $newest = $published;
+                    }
+                    try {
+                        $outcome = $this->storeItem($runId, $source, $item, $rules, $window, false);
+                    } catch (\PDOException) {
+                        $this->reject($runId, (int) $source['id'], 'malformed', null, null, null);
+                        $outcome = 'rejected';
+                    }
+                    $counts[$outcome]++;
+                    $totals[$outcome]++;
+                }
+            } else {
+                $failed++;
+            }
+            $this->recordIngest($runId, (int) $source['id'], $url, (int) ($result->data['status'] ?? 0), $elapsed, $result->errorCode, [
+                'items' => count($result->data['items'] ?? []),
+                'saved' => $counts['saved'],
+                'rejected' => $counts['rejected'],
+                'duplicates' => $counts['duplicate'],
+                'newest_at' => $newest,
+                'message' => $result->errorMessage,
+                'feed_mode' => FeedMode::LIVE_FEEDS,
+            ]);
+            if ($result->errorCode !== 'feed_budget') {
+                $this->markSource((int) $source['id'], $result->ok, $result->data);
+            }
+        }
+
+        $progress = [
+            'articles' => $totals['saved'],
+            'duplicates' => $totals['duplicate'],
+            'rejected' => $totals['rejected'],
+            'failed_sources' => $failed,
+            'sources' => count($sources),
+            'fixture_sources_skipped' => $fixtureSkipped,
+            'window_start' => $window['start']->format('Y-m-d H:i:s.u'),
+            'cutoff_at' => $window['cutoff']->format('Y-m-d H:i:s.u'),
+            'feed_mode' => FeedMode::LIVE_FEEDS,
+        ];
+        if ($failed === count($sources)) {
+            return ['state' => 'failed', 'error' => 'live_feeds_failed', 'progress' => $progress + [
+                'note' => 'Every live feed failed. See the feed results for each reason.',
+            ]];
+        }
+        $ok = count($sources) - $failed;
+        $progress['note'] = sprintf(
+            'Fetched %d of %d live feed%s. %d new article%s stored and %d seen before.%s',
+            $ok,
+            count($sources),
+            count($sources) === 1 ? '' : 's',
+            $totals['saved'],
+            $totals['saved'] === 1 ? '' : 's',
+            $totals['duplicate'],
+            $failed > 0 ? ' ' . $failed . ' failed; the rest carried on.' : '',
+        );
+        return ['state' => 'succeeded', 'progress' => $progress];
+    }
+
+    /** @param array<string, mixed> $request */
+    private function fetchLive(string $url, array $request, string $key, float $timeout): AdapterResult
+    {
+        try {
+            return $this->adapters->liveFeed()->execute(['url' => $url, 'timeout' => $timeout] + $request, $key);
+        } catch (\Throwable) {
+            return AdapterResult::blocked('feed_error', 'The feed could not be read.');
+        }
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function feedResultsForRun(int $runId): array
+    {
+        $stmt = $this->db->pdo()->prepare(
+            "SELECT i.query_or_url_redacted AS host, i.response_status, i.counts_json, i.elapsed_ms, i.error_code, s.publisher
+             FROM ingest_events i LEFT JOIN sources s ON s.id = i.source_id
+             WHERE i.run_id = ? AND i.kind = 'feed' ORDER BY i.id"
+        );
+        $stmt->execute([$runId]);
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$row) {
+            $row['counts'] = json_decode((string) ($row['counts_json'] ?? '{}'), true) ?: [];
+        }
+        unset($row);
+        return $rows;
+    }
+
+    /**
      * @param array<string, mixed> $source
      * @param array<string, mixed> $item
      * @param list<array<string, mixed>> $rules
      * @param array{start:\DateTimeImmutable,cutoff:\DateTimeImmutable} $window
      */
-    private function storeItem(int $runId, array $source, array $item, array $rules, array $window): string
+    private function storeItem(int $runId, array $source, array $item, array $rules, array $window, bool $fixture): string
     {
         if (($item['url'] ?? '') === '' || ($item['title'] ?? '') === '') {
             $this->reject($runId, (int) $source['id'], 'malformed', null, null, null);
@@ -118,13 +285,17 @@ final class IngestService
             $this->reject($runId, (int) $source['id'], 'malformed', null, null, (string) $item['title']);
             return 'rejected';
         }
+        if (!$fixture && (strlen($url) > 1000 || FeedMode::isFixtureHost($url))) {
+            $this->reject($runId, (int) $source['id'], 'malformed', null, null, (string) $item['title']);
+            return 'rejected';
+        }
         if ($blocked['blocked']) {
             $scope = $this->scopeFor($item['title'] . ' ' . ($item['summary'] ?? ''), $rules);
             $this->reject($runId, (int) $source['id'], 'hard_exclusion', $scope, $hash, (string) $item['title']);
             return 'rejected';
         }
         $now = $this->clock->nowUtc();
-        if ($this->adapters->useFixtures() && $now < $window['cutoff']) {
+        if ($fixture && $now < $window['cutoff']) {
             // Fixture feeds are dated from the cutoff, so an early run is judged as if the cutoff had arrived.
             $now = $window['cutoff'];
         }
@@ -140,9 +311,9 @@ final class IngestService
         }
         $fingerprint = hash('sha256', mb_strtolower($item['title'] . '|' . ($item['summary'] ?? '')));
         $meta = [
-            'guid' => $item['guid'] ?? null,
+            'guid' => isset($item['guid']) ? mb_substr((string) $item['guid'], 0, 500) : null,
             'date_unverified' => $dates['date_unverified'],
-            'fixture' => $this->adapters->useFixtures(),
+            'fixture' => $fixture,
         ];
         $ins = $this->db->pdo()->prepare(
             'INSERT IGNORE INTO articles (source_id, canonical_url, url_hash, original_url, title, publisher, author, language, published_at, retrieved_at, fingerprint, allowed_excerpt, metadata_json)
@@ -150,15 +321,16 @@ final class IngestService
         );
         $ins->execute([
             $source['id'], $url, $hash, $item['url'], $item['title'], $source['publisher'],
-            $item['author'] ?? null, $item['language'] ?? null,
+            isset($item['author']) ? mb_substr((string) $item['author'], 0, 120) : null,
+            isset($item['language']) ? mb_substr((string) $item['language'], 0, 16) : null,
             $dates['date_unverified'] ? null : $item['published_at'],
             $this->db->now(), $fingerprint, $item['summary'] ?? null,
-            json_encode($meta, JSON_UNESCAPED_SLASHES),
+            json_encode($meta, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
         ]);
         if ($ins->rowCount() > 0) {
             return 'saved';
         }
-        if ($this->adapters->useFixtures() && !$dates['date_unverified']) {
+        if ($fixture && !$dates['date_unverified']) {
             $this->db->pdo()->prepare(
                 'UPDATE articles SET published_at = ?, retrieved_at = ? WHERE url_hash = ?'
             )->execute([$item['published_at'], $this->db->now(), $hash]);
@@ -251,18 +423,23 @@ final class IngestService
      */
     public function preview(string $url): array
     {
-        $result = $this->adapters->feed()->execute([
-            'url' => $url,
-            'fixture_anchor' => $this->clock->nowUtc()->format('Y-m-d H:i:s'),
-        ], hash('sha256', 'preview:' . $url));
+        $fixture = $this->adapters->useFixtures() && FeedMode::isFixtureHost($url);
+        if ($fixture) {
+            $result = $this->adapters->feed()->execute([
+                'url' => $url,
+                'fixture_anchor' => $this->clock->nowUtc()->format('Y-m-d H:i:s'),
+            ], hash('sha256', 'preview:' . $url));
+        } else {
+            $result = $this->fetchLive($url, ['url' => $url], hash('sha256', 'preview:' . $url), RssFeedAdapter::DEFAULT_TIMEOUT);
+        }
         if (!$result->ok) {
-            return ['ok' => false, 'items' => [], 'error' => $result->errorMessage ?? 'Feed preview failed.', 'fixture' => $this->adapters->useFixtures()];
+            return ['ok' => false, 'items' => [], 'error' => $result->errorMessage ?? 'Feed preview failed.', 'fixture' => $fixture];
         }
         return [
             'ok' => true,
             'items' => $result->data['items'] ?? [],
             'error' => null,
-            'fixture' => $this->adapters->useFixtures() || !empty($result->data['fixture']),
+            'fixture' => $fixture || !empty($result->data['fixture']),
         ];
     }
 }

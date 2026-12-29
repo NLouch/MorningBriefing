@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MorningBrief\Application;
 
+use MorningBrief\Domain\Pipeline\FeedMode;
 use MorningBrief\Http\Request;
 use MorningBrief\Http\Response;
 use MorningBrief\Http\View;
@@ -43,10 +44,10 @@ final class App
     public PublishService $publish;
 
     /** @param array<string, mixed> $config */
-    public function __construct(public readonly array $config)
+    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null)
     {
         date_default_timezone_set('UTC');
-        $this->clock = new Clock();
+        $this->clock = $clock ?? new Clock();
         $this->db = new Database($config['db']['dsn'], $config['db']['user'], $config['db']['password']);
         $defaults = require $config['root'] . '/config/defaults.php';
         $this->settings = new SettingsService($this->db, $defaults);
@@ -61,8 +62,8 @@ final class App
         $this->audit = new Audit($this->db);
         $this->store = new FileStore($config['paths']['storage']);
         $this->logger = new Logger($config['paths']['storage'] . '/logs');
-        $this->adapters = new AdapterFactory($config);
-        $this->scheduler = new SchedulerService($this->db, $this->settings, $this->clock);
+        $this->adapters = new AdapterFactory($config, $http ?? new \MorningBrief\Infrastructure\Http\SafeHttpClient());
+        $this->scheduler = new SchedulerService($this->db, $this->settings, $this->clock, feedMode: $this->adapters->useFixtures() ? FeedMode::FIXTURE : FeedMode::STANDARD);
         $this->ingest = new IngestService($this->db, $this->settings, $this->adapters, $this->clock);
         $this->selection = new SelectionService($this->db, $this->settings);
         $this->research = new ResearchService($this->db, $this->adapters, $this->clock);
@@ -191,7 +192,14 @@ final class App
             $runs = $this->db->pdo()->query('SELECT r.*, e.local_date, e.edition_type FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 50')->fetchAll();
             return Response::html($this->view->render('admin/runs', $data + [
                 'runs' => $runs,
-                'created_notice' => isset($request->query['created']) ? 'Created a review run. Click Run worker now on the dashboard to process it.' : null,
+                'created_notice' => match ((string) ($request->query['created'] ?? '')) {
+                    '' => null,
+                    'live' => 'Queued a live-feed run. Click Run worker now to fetch your feeds.',
+                    'live-early' => 'Queued a live-feed run before today\'s cutoff, so it covers news up to now. Click Run worker now to fetch your feeds.',
+                    default => 'Created a review run. Click Run worker now on the dashboard to process it.',
+                },
+                'live_error' => isset($request->query['no_live_feeds']) ? 'Enable at least one real feed on the Sources page before starting a live-feed run.' : null,
+                'live_feed_count' => $this->enabledLiveFeedCount(),
             ], 'admin_layout'));
         }
         if (preg_match('#^/admin/runs/([0-9a-f-]{36})$#', $path, $m) && $method === 'GET') {
@@ -211,6 +219,8 @@ final class App
             unset($card);
             return Response::html($this->view->render('admin/run', $data + [
                 'run' => $run,
+                'live_feeds' => FeedMode::isLiveFeeds($run),
+                'feed_results' => FeedMode::isLiveFeeds($run) ? $this->ingest->feedResultsForRun((int) $run['id']) : [],
                 'stages' => $stages->fetchAll(),
                 'rejections' => $rejections->fetchAll(),
                 'selections' => $cards,
@@ -224,6 +234,9 @@ final class App
         }
         if ($path === '/admin/runs' && $request->method === 'POST') {
             return $this->createRun($user);
+        }
+        if ($path === '/admin/runs/live' && $request->method === 'POST') {
+            return $this->createLiveFeedRun($user);
         }
         if ($path === '/admin/editor') {
             return $this->editor($request, $user, $data);
@@ -258,11 +271,10 @@ final class App
             if ($request->method === 'POST') {
                 return $this->saveSource($request, $user);
             }
-            return Response::html($this->view->render('admin/sources', $data + [
-                'sources' => $this->settings->sources(),
+            return Response::html($this->view->render('admin/sources', $data + $this->sourcesData() + [
                 'error' => (string) ($request->query['error'] ?? ''),
+                'saved' => (string) ($request->query['saved'] ?? ''),
                 'preview' => null,
-                'fixture' => $this->adapters->useFixtures(),
             ], 'admin_layout'));
         }
         if ($path === '/admin/exclusions') {
@@ -533,13 +545,41 @@ final class App
         return Response::redirect($this->url('/admin/runs?created=1'));
     }
 
+    /** @param array<string, mixed> $user */
+    private function createLiveFeedRun(array $user): Response
+    {
+        $schedule = $this->settings->schedule();
+        if ($schedule === null) {
+            return Response::redirect($this->url('/admin/runs'));
+        }
+        if ($this->enabledLiveFeedCount() === 0) {
+            return Response::redirect($this->url('/admin/runs?no_live_feeds=1'));
+        }
+        $localDate = $this->clock->nowIn((string) $schedule['timezone'])->format('Y-m-d');
+        $created = $this->scheduler->enqueueLiveFeeds((int) $schedule['id'], $localDate, $schedule);
+        $this->audit->record((int) $user['id'], 'run.create', 'run', (string) $created['public_id'], ['mode' => 'review', 'feed_mode' => FeedMode::LIVE_FEEDS]);
+        return Response::redirect($this->url('/admin/runs?created=' . ($created['early'] ? 'live-early' : 'live')));
+    }
+
+    private function enabledLiveFeedCount(): int
+    {
+        $count = 0;
+        foreach ($this->settings->sources() as $source) {
+            if ((int) $source['enabled'] === 1 && !FeedMode::isFixtureHost((string) $source['normalized_url'])) {
+                $count++;
+            }
+        }
+        return $count;
+    }
+
     /**
      * @param array<string, mixed> $user
      * @param array<string, mixed> $data
      */
     private function editor(Request $request, array $user, array $data): Response
     {
-        $run = $this->db->pdo()->query('SELECT r.*, e.local_date FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 1')->fetch() ?: null;
+        $run = $this->db->pdo()->query('SELECT r.*, e.local_date, e.cutoff_at, e.scheduled_at FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 1')->fetch() ?: null;
+        $live = $run !== null && FeedMode::isLiveFeeds($run);
         $error = null;
         if ($request->method === 'POST' && $run) {
             $selectionId = (int) ($request->post['selection_id'] ?? 0);
@@ -565,7 +605,9 @@ final class App
             'cards' => $cards,
             'estimated_seconds' => $seconds,
             'error' => $error,
-            'fixture' => $this->adapters->useFixtures(),
+            'fixture' => !$live && $this->adapters->useFixtures(),
+            'live_feeds' => $live,
+            'feed_results' => $live ? $this->ingest->feedResultsForRun((int) $run['id']) : [],
             'script' => $run ? $this->script->latestForRun((int) $run['id']) : null,
             'clips' => $run ? $this->synthesise->clipsForRun((int) $run['id']) : [],
             'assembly' => $run ? $this->assemble->assemblyForRun((int) $run['id']) : null,
@@ -613,30 +655,76 @@ final class App
     {
         $previewUrl = trim((string) ($request->post['preview_url'] ?? ''));
         if ($previewUrl !== '') {
-            $preview = $this->ingest->preview($previewUrl);
+            $preview = $this->ingest->preview($previewUrl) + ['url' => $previewUrl];
             $csrf = (string) ($request->post['_csrf'] ?? '');
-            return Response::html($this->view->render('admin/sources', $this->adminData($user, $csrf) + [
-                'sources' => $this->settings->sources(),
-                'error' => $preview['ok'] ? '' : (string) $preview['error'],
+            return Response::html($this->view->render('admin/sources', $this->adminData($user, $csrf) + $this->sourcesData() + [
+                'error' => $preview['ok'] ? '' : 'Feed preview failed: ' . (string) $preview['error'],
+                'saved' => '',
                 'preview' => $preview,
-                'fixture' => $this->adapters->useFixtures(),
             ], 'admin_layout'));
         }
+        $topicIds = is_array($request->post['topics'] ?? null) ? array_values(array_map('intval', $request->post['topics'])) : [];
+        $publisher = mb_substr(trim((string) ($request->post['publisher'] ?? '')), 0, 120);
         $url = trim((string) ($request->post['url'] ?? ''));
+        $editId = (int) ($request->post['edit_id'] ?? 0);
+        if ($editId > 0) {
+            $stmt = $this->db->pdo()->prepare('SELECT * FROM sources WHERE id = ?');
+            $stmt->execute([$editId]);
+            $source = $stmt->fetch();
+            if ($source === false) {
+                return Response::redirect($this->url('/admin/sources?error=missing'));
+            }
+            try {
+                $canonical = $this->checkedSourceUrl($url);
+            } catch (\InvalidArgumentException) {
+                return Response::redirect($this->url('/admin/sources?error=invalid'));
+            }
+            $changed = $canonical !== (string) $source['normalized_url'];
+            if ($changed && $this->settings->sourceUrlExists($canonical)) {
+                return Response::redirect($this->url('/admin/sources?error=duplicate'));
+            }
+            if ($changed && FeedMode::isFixtureHost($canonical) !== FeedMode::isFixtureHost((string) $source['normalized_url'])) {
+                return Response::redirect($this->url('/admin/sources?error=kind'));
+            }
+            $host = (string) parse_url($canonical, PHP_URL_HOST);
+            $enabled = !empty($request->post['enabled']) ? 1 : 0;
+            $this->db->pdo()->prepare(
+                'UPDATE sources SET normalized_url = ?, host = ?, publisher = ?, enabled = ?, updated_at = ? WHERE id = ?'
+            )->execute([
+                $canonical,
+                $host,
+                $publisher !== '' ? $publisher : $host,
+                $enabled,
+                $this->db->now(),
+                $editId,
+            ]);
+            if ($changed) {
+                $this->db->pdo()->prepare("UPDATE sources SET etag = NULL, last_modified = NULL, last_fetch_at = NULL, last_success_at = NULL, health = 'unknown' WHERE id = ?")
+                    ->execute([$editId]);
+            }
+            $this->settings->setSourceTopics($editId, $topicIds);
+            $this->audit->record((int) $user['id'], 'source.update', 'source', (string) $editId, ['enabled' => $enabled, 'topics' => count($topicIds)]);
+            return Response::redirect($this->url('/admin/sources?saved=updated'));
+        }
         if ($url !== '') {
             try {
-                $this->assertSourceUrl($url);
-                $canonical = (new \MorningBrief\Domain\Editorial\CanonicalUrl())->normalise($url);
+                $canonical = $this->checkedSourceUrl($url);
                 if ($this->settings->sourceUrlExists($canonical)) {
                     return Response::redirect($this->url('/admin/sources?error=duplicate'));
                 }
                 $host = parse_url($canonical, PHP_URL_HOST) ?: '';
                 $now = $this->db->now();
+                $enabled = !empty($request->post['enabled']) ? 1 : 0;
                 $this->db->pdo()->prepare(
                     'INSERT INTO sources (normalized_url, source_type, host, publisher, enabled, health, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, 0, ?, ?, ?)'
-                )->execute([$canonical, 'rss', $host, $host, 'unknown', $now, $now]);
-                $this->audit->record((int) $user['id'], 'source.add', 'source', $host, []);
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                )->execute([$canonical, 'rss', $host, $publisher !== '' ? $publisher : $host, $enabled, 'unknown', $now, $now]);
+                $id = (int) $this->db->pdo()->lastInsertId();
+                if ($topicIds !== []) {
+                    $this->settings->setSourceTopics($id, $topicIds);
+                }
+                $this->audit->record((int) $user['id'], 'source.add', 'source', $host, ['enabled' => $enabled]);
+                return Response::redirect($this->url('/admin/sources?saved=added'));
             } catch (\Throwable) {
                 return Response::redirect($this->url('/admin/sources?error=invalid'));
             }
@@ -649,18 +737,32 @@ final class App
         return Response::redirect($this->url('/admin/sources'));
     }
 
-    private function assertSourceUrl(string $url): void
+    /** @return array<string, mixed> */
+    private function sourcesData(): array
     {
+        return [
+            'sources' => $this->settings->sources(),
+            'topics' => $this->settings->topics(),
+            'source_topics' => $this->settings->sourceTopics(),
+            'live_feed_count' => $this->enabledLiveFeedCount(),
+            'fixture' => $this->adapters->useFixtures(),
+        ];
+    }
+
+    private function checkedSourceUrl(string $url): string
+    {
+        $guard = new \MorningBrief\Domain\Security\SsrfGuard();
         if ($this->adapters->useFixtures()) {
-            $parts = parse_url($url);
-            $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-            $host = strtolower((string) ($parts['host'] ?? ''));
-            if (($scheme !== 'http' && $scheme !== 'https') || $host === '') {
-                throw new \InvalidArgumentException('URL is not a valid HTTP(S) address.');
-            }
-            return;
+            // DNS is checked again whenever the feed is fetched.
+            $guard->assertWellFormed($url);
+        } else {
+            $guard->assertPublicHttpUrl($url);
         }
-        (new \MorningBrief\Domain\Security\SsrfGuard())->assertPublicHttpUrl($url);
+        $canonical = (new \MorningBrief\Domain\Editorial\CanonicalUrl())->normalise($url);
+        if (strlen($canonical) > 500 || strlen((string) parse_url($canonical, PHP_URL_HOST)) > 120) {
+            throw new \InvalidArgumentException('That feed URL is too long.');
+        }
+        return $canonical;
     }
 
     /** @param array<string, mixed> $user */
@@ -785,7 +887,7 @@ final class App
     /** @return array<string, mixed>|null */
     private function runByPublicId(string $uuid): ?array
     {
-        $stmt = $this->db->pdo()->prepare('SELECT r.*, e.local_date, e.edition_type FROM runs r JOIN editions e ON e.id = r.edition_id WHERE r.public_id = ?');
+        $stmt = $this->db->pdo()->prepare('SELECT r.*, e.local_date, e.edition_type, e.cutoff_at, e.scheduled_at FROM runs r JOIN editions e ON e.id = r.edition_id WHERE r.public_id = ?');
         $stmt->execute([$uuid]);
         $row = $stmt->fetch();
         return $row === false ? null : $row;
