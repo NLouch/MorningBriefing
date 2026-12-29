@@ -65,7 +65,20 @@ final class IngestAndSelectTest extends TestCase
         $run->execute([$created['public_id']]);
         $row = $run->fetch();
         $this->assertNotSame('published', $row['state']);
-        $this->assertSame('artwork', $row['current_stage']);
+        $this->assertSame('package', $row['current_stage']);
+        $this->assertSame('failed', $row['state']);
+        $stages = $this->app->db->pdo()->query('SELECT stage_key, state FROM stage_runs WHERE run_id = ' . (int) $row['id'])->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame('succeeded', $stages['artwork']);
+        $this->assertSame('blocked', $stages['package']);
+        $this->assertArrayNotHasKey('validate', $stages);
+        $this->assertSame(0, (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM episodes')->fetchColumn());
+        $artwork = $this->app->artwork->artworkForRun((int) $row['id']);
+        $this->assertNotNull($artwork);
+        $this->assertSame('fixture_artwork', $artwork['kind']);
+        $meta = json_decode((string) $artwork['meta_json'], true);
+        $this->assertTrue($meta['fixture']);
+        $this->assertSame('2026-11-15', $meta['local_date']);
+        $this->assertStringContainsString('15 NOV 2026', (string) file_get_contents((string) $artwork['path']));
         $assembly = $this->app->assemble->assemblyForRun((int) $row['id']);
         $this->assertNotNull($assembly);
         $this->assertGreaterThan(1200, (int) $assembly['duration_ms']);
@@ -106,6 +119,42 @@ final class IngestAndSelectTest extends TestCase
         $this->assertStringContainsString('Fixture audio', $studio->body);
         $this->assertStringContainsString('labelled fixture tones', $studio->body);
         $this->assertStringContainsString('Fixture assembly', $studio->body);
+        $artworkUrl = '/admin/artwork/' . (int) $artwork['id'];
+        $this->assertStringContainsString('Fixture artwork', $studio->body);
+        $this->assertStringContainsString($artworkUrl, $studio->body);
+        $this->assertStringContainsString('labelled fixture material', $studio->body);
+        $this->assertStringContainsString('/admin/assemblies/' . (int) $assembly['id'], $studio->body);
+        $this->assertStringNotContainsString('Artwork and publication stay blocked', $studio->body);
+        $this->assertStringNotContainsString('style=', $studio->body);
+        $inspector = $this->app->handle($this->request('GET', '/admin/runs/' . $row['public_id'], [], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $inspector->status);
+        $this->assertStringContainsString($artworkUrl, $inspector->body);
+        $this->assertStringContainsString('Fixture assembly', $inspector->body);
+        $this->assertStringContainsString('labelled fixture material', $inspector->body);
+        $this->assertStringContainsString('fixture artwork 600×600', $inspector->body);
+        $this->assertStringNotContainsString('Artwork and publication stay blocked', $inspector->body);
+        $this->assertStringNotContainsString('Audio and publication stay blocked', $inspector->body);
+
+        $image = $this->app->handle($this->request('GET', $artworkUrl, [], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(200, $image->status);
+        $this->assertSame('image/png', $image->headers['Content-Type']);
+        $this->assertSame('private, no-store', $image->headers['Cache-Control']);
+        $this->assertNotNull($image->file);
+        $this->assertSame("\x89PNG", substr((string) file_get_contents((string) $image->file), 0, 4));
+        $guestImage = $this->app->handle($this->request('GET', $artworkUrl));
+        $this->assertSame(303, $guestImage->status);
+        $this->assertStringStartsWith('/login', $guestImage->headers['Location']);
+        $notArtwork = $this->app->handle($this->request('GET', '/admin/artwork/' . (int) $assembly['id'], [], [
+            'mb_session' => $session,
+            'mb_csrf' => $this->csrfCookie,
+        ]));
+        $this->assertSame(404, $notArtwork->status);
         $this->assertStringContainsString('cannot become a published edition', $studio->body);
         $this->assertStringNotContainsString('Play episode', $studio->body);
 
@@ -200,6 +249,107 @@ final class IngestAndSelectTest extends TestCase
         $this->assertStringContainsString('Fixture council opens new library wing', $preview->body);
         $after = (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM articles')->fetchColumn();
         $this->assertSame($before, $after);
+    }
+
+    public function testFixtureArtworkIsIdempotentRequeueableAndBlockedWhenLive(): void
+    {
+        $pdo = $this->app->db->pdo();
+        $find = "SELECT owner_id FROM artifact_refs WHERE owner_type = 'run' AND role = 'fixture_artwork' ORDER BY owner_id LIMIT 1";
+        $runId = (int) $pdo->query($find)->fetchColumn();
+        if ($runId === 0) {
+            $this->testFixtureIngestSelectsStoriesAndDoesNotPublish();
+            $runId = (int) $pdo->query($find)->fetchColumn();
+        }
+        $this->assertGreaterThan(0, $runId);
+        $unit = ['run_id' => $runId];
+        $original = $this->app->artwork->artworkForRun($runId);
+        $this->assertNotNull($original);
+        $originalId = (int) $original['id'];
+        $this->assertSame('artwork_no_assembly', $this->app->artwork->artwork(['run_id' => 0])['error']);
+        $count = static fn (): int => (int) $pdo->query("SELECT COUNT(*) FROM artifacts WHERE kind = 'fixture_artwork'")->fetchColumn();
+        $refs = static fn (): int => (int) $pdo->query("SELECT COUNT(*) FROM artifact_refs WHERE owner_type = 'run' AND owner_id = {$runId} AND role = 'fixture_artwork'")->fetchColumn();
+        $before = $count();
+
+        $again = $this->app->artwork->artwork($unit);
+        $this->assertSame('succeeded', $again['state']);
+        $this->assertSame($originalId, $again['progress']['artwork_artifact_id']);
+        $this->assertSame($before, $count());
+        $this->assertSame(1, $refs());
+
+        $dropRef = static fn () => $pdo->exec("DELETE FROM artifact_refs WHERE owner_type = 'run' AND owner_id = {$runId} AND role = 'fixture_artwork'");
+        $dropRef();
+        $rerender = $this->app->artwork->artwork($unit);
+        $this->assertSame($originalId, $rerender['progress']['artwork_artifact_id']);
+        $this->assertSame($before, $count());
+
+        // Identical bytes held by another kind must not be attached as fixture artwork.
+        $dropRef();
+        $sha = (string) $pdo->query('SELECT sha256 FROM artifacts WHERE id = ' . $originalId)->fetchColumn();
+        $pdo->prepare("UPDATE artifacts SET kind = 'other_image', relative_path = ? WHERE id = ?")
+            ->execute([$this->app->store->artifactRelative($sha, 'png'), $originalId]);
+
+        $pdo->exec("DELETE FROM stage_runs WHERE run_id = {$runId} AND stage_key = 'package'");
+        $pdo->exec("UPDATE stage_runs SET state = 'pending' WHERE run_id = {$runId} AND stage_key = 'artwork'");
+        $pdo->exec("UPDATE runs SET state = 'queued', error_code = NULL, current_stage = 'artwork' WHERE id = {$runId}");
+
+        $live = mb_boot(['mode' => 'production', 'adapter_mode' => 'live', 'providers' => ['openai' => ['api_key' => 'unused', 'image_model' => 'unused']]]);
+        $this->assertFalse($live->adapters->useFixtures());
+        $live->worker->run(5);
+        $run = $pdo->query('SELECT state, error_code, current_stage FROM runs WHERE id = ' . $runId)->fetch();
+        $this->assertSame('failed', $run['state']);
+        $this->assertSame('artwork_paid_blocked', $run['error_code']);
+        $this->assertSame('artwork', $run['current_stage']);
+        $this->assertNull($this->app->artwork->artworkForRun($runId));
+        $this->assertSame('blocked', $live->artwork->artwork($unit)['state']);
+
+        // Staging runs stopped here by earlier code carry blocked_artwork.
+        $pdo->exec("UPDATE runs SET error_code = 'blocked_artwork' WHERE id = {$runId}");
+        $this->assertSame(1, $this->app->artwork->requeueBlocked());
+        $this->assertSame(0, $this->app->artwork->requeueBlocked());
+        $this->app->worker->run(5);
+        $this->assertSame('package', $pdo->query('SELECT current_stage FROM runs WHERE id = ' . $runId)->fetchColumn());
+
+        $fresh = $this->app->artwork->artworkForRun($runId);
+        $this->assertNotNull($fresh);
+        $this->assertNotSame($originalId, (int) $fresh['id']);
+        $this->assertSame('fixture_artwork', $fresh['kind']);
+        $this->assertSame(1, $refs());
+        $pdo->exec('DELETE FROM artifacts WHERE id = ' . $originalId);
+        $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM episodes')->fetchColumn());
+    }
+
+    public function testFixtureAssemblyNeverReusesAnArtifactOfAnotherKind(): void
+    {
+        $pdo = $this->app->db->pdo();
+        $find = "SELECT owner_id FROM artifact_refs WHERE owner_type = 'run' AND role = 'fixture_assembly' ORDER BY owner_id LIMIT 1";
+        $runId = (int) $pdo->query($find)->fetchColumn();
+        if ($runId === 0) {
+            $this->testFixtureIngestSelectsStoriesAndDoesNotPublish();
+            $runId = (int) $pdo->query($find)->fetchColumn();
+        }
+        $original = $this->app->assemble->assemblyForRun($runId);
+        $this->assertNotNull($original);
+        $originalId = (int) $original['id'];
+        $dropRef = static fn () => $pdo->exec("DELETE FROM artifact_refs WHERE owner_type = 'run' AND owner_id = {$runId} AND role = 'fixture_assembly'");
+        $dropRef();
+        $pdo->exec("UPDATE artifacts SET kind = 'fixture_clip' WHERE id = {$originalId}");
+
+        $result = $this->app->assemble->assemble(['run_id' => $runId]);
+        $this->assertSame('succeeded', $result['state']);
+        $assembly = $this->app->assemble->assemblyForRun($runId);
+        $this->assertNotNull($assembly);
+        $this->assertNotSame($originalId, (int) $assembly['id']);
+        $this->assertSame('fixture_assembly', $assembly['kind']);
+
+        $dropRef();
+        $second = $this->app->assemble->assemble(['run_id' => $runId]);
+        $this->assertSame((int) $assembly['id'], $second['progress']['assembly_artifact_id']);
+
+        $dropRef();
+        $pdo->exec('DELETE FROM artifacts WHERE id = ' . (int) $assembly['id']);
+        $pdo->exec("UPDATE artifacts SET kind = 'fixture_assembly' WHERE id = {$originalId}");
+        $restored = $this->app->assemble->assemble(['run_id' => $runId]);
+        $this->assertSame($originalId, $restored['progress']['assembly_artifact_id']);
     }
 
     /** @param array<string, mixed> $post @param array<string, string> $cookies */

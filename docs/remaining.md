@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This slice joins the stored fixture tones into one labelled file. Artwork and publication stay blocked.
+This slice draws one labelled fixture cover after fixture assembly. Packaging and publication stay blocked.
 
 Still required before release:
 
@@ -11,7 +11,8 @@ Still required before release:
 - Setup wizard for credentials, voices, pricing and budget
 - Live feed ingest against Nik’s chosen sources
 - Wider Brave search after credentials, budget and setup
-- Live TTS, artwork compositor and verified assembly
+- Live TTS, generated artwork and its compositor, and verified assembly
+- Packaging and validation of audio, artwork, chapters and transcript
 - Real CloudConvert or Transloadit test job
 - Atomic publication, media range gateway for stored MP3s, Apple Podcasts playback check
 - SMTP notifications
