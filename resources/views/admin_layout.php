@@ -15,6 +15,7 @@
         <nav aria-label="Admin">
             <p class="nav-label">Overview</p>
             <a href="<?= $e($url('/admin')) ?>">Dashboard</a>
+            <a href="<?= $e($url('/admin/setup')) ?>">Provider setup</a>
             <p class="nav-label">Programme</p>
             <a href="<?= $e($url('/admin/episodes')) ?>">Episodes</a>
             <a href="<?= $e($url('/admin/story-memory')) ?>">Story memory</a>

@@ -6,4 +6,6 @@ Admin can create the same local backup. That copy is not disaster recovery.
 
 Off-host destination is deferred: https://github.com/NLouch/MorningBriefing/issues/3
 
-Restore rehearsal belongs on staging, which is not created yet.
+Provider credentials saved in the newsroom are left out of backups. Re-enter them after a restore.
+
+Restore rehearsal belongs on staging and has not been done yet.

@@ -1,5 +1,8 @@
 <h1>Providers</h1>
-<p>Secrets are never shown. Model IDs stay empty until setup. Fixture adapters are used when keys are absent.</p>
+<p>Secrets are never shown. Use <a href="<?= $e($url('/admin/setup')) ?>">Provider setup</a> to add credentials, choose models and test connections.</p>
+<?php include __DIR__ . '/setup-status.php'; ?>
+<h2>Adapters in use</h2>
+<p class="muted-admin">These are the adapters the pipeline uses now. In fixture mode they stay unpaid fixtures.</p>
 <table class="data">
     <thead><tr><th>Kind</th><th>Adapter</th><th>Credentials</th><th>Notes</th></tr></thead>
     <tbody>

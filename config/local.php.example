@@ -15,6 +15,9 @@ return [
         'user' => 'mb',
         'password' => 'mb_test_only',
     ],
+    'credentials' => [
+        'encryption_key' => 'local-credential-key-not-for-production',
+    ],
     'backup' => [
         'encryption_key' => 'local-backup-key-not-for-production',
         'offhost_destination' => '',

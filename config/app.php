@@ -83,6 +83,9 @@ return [
             'to' => (string) $env('NOTIFY_TO', ''),
         ],
     ],
+    'credentials' => [
+        'encryption_key' => (string) $env('CREDENTIAL_ENCRYPTION_KEY', ''),
+    ],
     'backup' => [
         'encryption_key' => (string) $env('BACKUP_ENCRYPTION_KEY', ''),
         'offhost_destination' => (string) $env('BACKUP_OFFHOST_DESTINATION', ''),

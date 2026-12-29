@@ -1,0 +1,275 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MorningBrief\Tests\Integration;
+
+use MorningBrief\Application\App;
+use MorningBrief\Application\ProviderProbe;
+use MorningBrief\Application\SetupService;
+use MorningBrief\Domain\Budget\Money;
+use MorningBrief\Domain\Security\SsrfGuard;
+use MorningBrief\Http\Request;
+use MorningBrief\Http\Response;
+use MorningBrief\Infrastructure\Clock;
+use MorningBrief\Infrastructure\CredentialStore;
+use PDO;
+use PHPUnit\Framework\TestCase;
+
+final class ProviderSetupTest extends TestCase
+{
+    private const CSRF = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+    private const DUMMY = 'dummy-provider-value-123';
+
+    private App $app;
+    private PDO $pdo;
+    /** @var list<string> */
+    private array $probes = [];
+    private int $probeStatus = 200;
+
+    protected function setUp(): void
+    {
+        $this->app = $this->boot();
+        $this->pdo = $this->app->db->pdo();
+        $this->reset();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->reset();
+    }
+
+    private function reset(): void
+    {
+        foreach (['credentials', 'price_catalog', 'cost_ledger', 'provider_requests', 'voices'] as $table) {
+            $this->pdo->exec("DELETE FROM {$table}");
+        }
+        $this->pdo->exec("UPDATE provider_profiles SET model = '', options_json = NULL, capability_json = NULL, validated_at = NULL");
+        $this->pdo->exec("DELETE FROM settings WHERE `key` = 'presenters'");
+        $this->pdo->exec('UPDATE budgets SET limit_micros = NULL, warning_pct = 80');
+    }
+
+    private function boot(array $overrides = []): App
+    {
+        $config = array_replace_recursive(mb_boot()->config, $overrides);
+        $app = new App($config, null, new Clock(new \DateTimeImmutable('2026-12-10 12:00:00', new \DateTimeZone('UTC'))), function (SetupService $setup): ProviderProbe {
+            return new ProviderProbe($setup, new SsrfGuard(static fn (): array => ['93.184.216.34']), function (string $url): int {
+                $this->probes[] = $url;
+                return $this->probeStatus;
+            }, static fn (): bool => true);
+        });
+        if (!$app->auth->ownerExists()) {
+            $app->auth->createOwner('nik', 'correct-horse-battery');
+        }
+        return $app;
+    }
+
+    private function live(): App
+    {
+        return $this->boot(['mode' => 'production', 'adapter_mode' => 'live']);
+    }
+
+    private function call(string $method, string $path, array $post = [], array $query = [], ?App $app = null): Response
+    {
+        $app ??= $this->app;
+        if ($method === 'POST') {
+            $post['_csrf'] ??= hash_hmac('sha256', self::CSRF, (string) $app->config['key']);
+        }
+        return $app->handle(new Request($method, $path, $query, $post, ['REMOTE_ADDR' => '127.0.0.1', 'REQUEST_METHOD' => $method], ['mb_session' => $app->auth->issueSession(1), 'mb_csrf' => self::CSRF]));
+    }
+
+    private function post(string $action, array $fields = []): Response
+    {
+        return $this->call('POST', '/admin/setup', ['action' => $action, 'step' => 'overview'] + $fields);
+    }
+
+    private function page(string $step, ?App $app = null): string
+    {
+        $response = $this->call('GET', '/admin/setup', [], ['step' => $step], $app);
+        $this->assertSame(200, $response->status);
+        return $response->body;
+    }
+
+    private function standardRun(string $mode): int
+    {
+        $schedule = $this->app->settings->schedule();
+        $created = $this->app->scheduler->enqueueManualReview((int) $schedule['id'], '2026-10-01', $schedule);
+        $id = (int) $created['run_id'];
+        $this->pdo->prepare("UPDATE runs SET feed_mode = ?, state = 'cancelled' WHERE id = ?")->execute([$mode, $id]);
+        return $id;
+    }
+
+    private function configureResearch(App $app): void
+    {
+        $app->setup->saveCredential('openai', self::DUMMY);
+        $app->setup->saveModels(['research' => 'my-custom-model']);
+        // £10 per million tokens and 50,000 tokens is £0.50, or £0.60 with headroom.
+        $app->setup->savePrice('research', '10', '1000000', '50000', 'test tariff');
+        $app->setup->saveBudgets('10', '1', '80');
+    }
+
+    public function testCredentialIsEncryptedHiddenAndAudited(): void
+    {
+        $this->assertSame(419, $this->call('POST', '/admin/setup', ['_csrf' => 'wrong', 'action' => 'save_credential', 'name' => 'openai', 'credential' => self::DUMMY])->status);
+        $this->assertSame(303, $this->post('save_credential', ['name' => 'openai', 'credential' => self::DUMMY])->status);
+        $row = $this->pdo->query("SELECT ciphertext, nonce FROM credentials WHERE name = 'openai'")->fetch();
+        $this->assertStringNotContainsString(self::DUMMY, (string) $row['ciphertext']);
+        $this->assertSame(self::DUMMY, $this->app->setup->credential('openai'));
+
+        $this->assertSame(303, $this->post('save_credential', ['name' => 'openai', 'credential' => self::DUMMY . '-2'])->status);
+        $this->assertSame(self::DUMMY . '-2', $this->app->setup->credential('openai'));
+
+        foreach (['overview', 'credentials', 'models', 'voices', 'budget', 'review'] as $step) {
+            $this->assertStringNotContainsString(self::DUMMY, $this->page($step), $step);
+        }
+        foreach (['/admin', '/admin/providers', '/admin/voices', '/admin/budgets', '/admin/health', '/admin/audit'] as $path) {
+            $response = $this->call('GET', $path);
+            $this->assertSame(200, $response->status, $path);
+            $this->assertStringNotContainsString(self::DUMMY, $response->body, $path);
+        }
+        $audit = $this->pdo->query("SELECT event, redacted_details_json FROM audit_events WHERE event LIKE 'setup.%'")->fetchAll();
+        $this->assertContains('setup.credential.replace', array_column($audit, 'event'));
+        $this->assertStringNotContainsString(self::DUMMY, json_encode($audit));
+
+        $manifest = $this->app->backup->create();
+        $blob = base64_decode((string) file_get_contents($this->app->store->resolve($manifest['file'])));
+        $key = hash('sha256', (string) $this->app->config['backup']['encryption_key'], true);
+        $plain = (string) sodium_crypto_secretbox_open(substr($blob, 24), substr($blob, 0, 24), $key);
+        $this->assertArrayNotHasKey('credentials', json_decode($plain, true)['tables']);
+
+        $this->assertStringContainsString('Tick the box', $this->post('remove_credential', ['name' => 'openai'])->body);
+        $this->assertSame(303, $this->post('remove_credential', ['name' => 'openai', 'confirm' => '1'])->status);
+        $this->assertNull($this->app->setup->credential('openai'));
+    }
+
+    public function testStoreNeedsItsOwnKeyAndConfigKeysWin(): void
+    {
+        $none = $this->boot(['credentials' => ['encryption_key' => '']]);
+        $this->assertFalse($none->setup->store()->available());
+        $this->assertStringContainsString('Saving credentials here is off.', $this->page('credentials', $none));
+        $same = $this->boot(['credentials' => ['encryption_key' => (string) $this->app->config['key']]]);
+        $this->assertFalse($same->setup->store()->available());
+
+        $store = $this->app->setup->store();
+        $store->put('openai', self::DUMMY);
+        $this->assertNull((new CredentialStore($this->app->db, str_repeat('z', 40)))->reveal('openai'));
+        $this->pdo->exec("UPDATE credentials SET name = 'brave' WHERE name = 'openai'");
+        $this->assertNull($store->reveal('brave'));
+
+        $configured = $this->boot(['providers' => ['openai' => ['api_key' => 'from-config-value', 'research_model' => 'cfg-model']]]);
+        $this->assertSame('config', $configured->setup->credentialStatus('openai')['source']);
+        $this->assertSame('cfg-model', $configured->setup->model('research'));
+        $body = $this->page('credentials', $configured);
+        $this->assertStringContainsString('Set in the server configuration.', $body);
+        $this->assertStringNotContainsString('from-config-value', $body);
+        $this->expectException(\InvalidArgumentException::class);
+        $configured->setup->saveCredential('openai', self::DUMMY);
+    }
+
+    public function testModelsAndVoicesAreConfigurable(): void
+    {
+        $this->assertSame(303, $this->post('save_models', ['research' => 'vendor/model-x:1', 'script' => 'writer-1', 'image' => 'img', 'tts' => 'voice-model', 'smtp_port' => '587'])->status);
+        $this->assertSame('vendor/model-x:1', $this->app->setup->model('research'));
+        $this->assertSame('writer-1', $this->app->setup->model('script'));
+        $this->assertStringContainsString('model ID can use', $this->post('save_models', ['research' => 'bad id'])->body);
+
+        $this->assertStringContainsString('authorised', $this->post('save_voices', ['voice_id_A' => 'va'])->body);
+        $voices = ['voice_id_A' => 'va', 'voice_name_A' => 'Ann', 'authorised_A' => '1', 'voice_id_B' => 'vb', 'voice_name_B' => 'Ben', 'authorised_B' => '1'];
+        $this->assertSame(303, $this->post('save_voices', $voices)->status);
+        $this->assertSame(303, $this->post('save_voices', $voices)->status);
+        $saved = $this->app->setup->voices();
+        $this->assertSame(['va', 'vb'], [$saved['A']['external_voice_id'], $saved['B']['external_voice_id']]);
+        $this->assertSame('voice-model', $saved['A']['model']);
+        $this->assertStringContainsString('Ben', $this->call('GET', '/admin/voices')->body);
+    }
+
+    public function testGateRefusesUntilEverythingIsInPlace(): void
+    {
+        $live = $this->live();
+        $run = $this->standardRun('standard');
+        $decision = $live->gate->check('research', $run);
+        $this->assertFalse($decision['allowed']);
+        foreach (['credential_openai', 'model', 'price', 'monthly_budget', 'run_budget'] as $code) {
+            $this->assertArrayHasKey($code, $decision['reasons']);
+        }
+        $this->configureResearch($live);
+        $decision = $live->gate->check('research', $run);
+        $this->assertTrue($decision['allowed'], implode(' ', $decision['reasons']));
+        $this->assertSame(600_000, $decision['estimate_micros']);
+
+        $this->assertArrayHasKey('fixture_mode', $this->app->gate->check('research', $run)['reasons']);
+        $this->assertArrayHasKey('run_mode', $live->gate->check('research', $this->standardRun('live_feeds'))['reasons']);
+        $this->assertArrayHasKey('run_mode', $live->gate->check('research', $this->standardRun('fixture'))['reasons']);
+        $this->assertFalse($live->gate->check('research')['allowed']);
+        $this->assertFalse($live->gate->check('smtp', $run)['allowed']);
+
+        $live->setup->saveModels(['research' => 'another-model']);
+        $this->assertArrayHasKey('price', $live->gate->check('research', $run)['reasons']);
+        $live->setup->saveModels(['research' => 'my-custom-model']);
+        $live->setup->saveBudgets('', '1', '80');
+        $this->assertArrayHasKey('monthly_budget', $live->gate->check('research', $run)['reasons']);
+    }
+
+    public function testReservationsEnforceRunAndMonthlyLimits(): void
+    {
+        $live = $this->live();
+        $this->configureResearch($live);
+        $live->setup->saveBudgets('1.50', '1', '50');
+        $first = $this->standardRun('standard');
+        $second = $this->standardRun('standard');
+        $third = $this->standardRun('standard');
+        $reserved = $live->gate->reserve('research', $first, 'one');
+        $this->assertTrue($reserved['allowed']);
+        $this->assertTrue($reserved['warning']);
+        $this->assertArrayHasKey('duplicate_request', $live->gate->reserve('research', $first, 'one')['reasons']);
+        $this->assertArrayHasKey('run_exceeded', $live->gate->reserve('research', $first, 'two')['reasons']);
+        $this->assertTrue($live->gate->reserve('research', $second, 'three')['allowed']);
+        $this->assertArrayHasKey('monthly_exceeded', $live->gate->check('research', $third)['reasons']);
+        $this->assertSame(1_200_000, $live->gate->spend()['reserved']);
+
+        // Costs from before the month began in London do not count.
+        $this->pdo->exec("UPDATE cost_ledger SET occurred_at = '2026-11-30 23:59:59'");
+        $this->assertSame(0, $live->gate->spend()['reserved']);
+    }
+
+    public function testBudgetFormAndMoneyParsing(): void
+    {
+        $this->assertSame(12_500_000, Money::microsFromGbp('£12.5'));
+        $this->assertNull(Money::microsFromGbp('-1'));
+        $this->assertSame('0.000125', Money::exactGbp(125));
+        $this->assertStringContainsString('cannot be higher', $this->post('save_budget', ['monthly' => '5', 'run' => '6', 'warning' => '80'])->body);
+        $this->assertSame(303, $this->post('save_budget', ['monthly' => '20', 'run' => '1.25', 'warning' => '75'])->status);
+        $this->assertSame(['limit' => 1_250_000, 'warning_pct' => 75], $this->app->setup->budgets()['run']);
+        $this->assertStringContainsString('£20.00', $this->call('GET', '/admin/budgets')->body);
+    }
+
+    public function testConnectionTestsAreExplicitAndReadOnly(): void
+    {
+        $this->configureResearch($this->app);
+        $this->page('review');
+        $this->assertSame([], $this->probes);
+        $this->assertSame(303, $this->post('test', ['role' => 'research'])->status);
+        $this->assertSame(['https://api.openai.com/v1/models/my-custom-model'], $this->probes);
+        $this->assertStringContainsString('the model is available', $this->page('review'));
+        $this->probeStatus = 401;
+        $this->post('test', ['role' => 'research']);
+        $body = $this->page('review');
+        $this->assertStringContainsString('rejected this credential', $body);
+        $this->assertStringNotContainsString(self::DUMMY, $body);
+        $this->assertStringContainsString('No test is available', $this->post('test', ['role' => 'search'])->body);
+        $this->assertCount(2, $this->probes);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM cost_ledger')->fetchColumn());
+    }
+
+    public function testSetupLeavesFixtureRunsUnpaid(): void
+    {
+        $this->configureResearch($this->app);
+        $this->pdo->exec("UPDATE runs SET state = 'cancelled' WHERE state IN ('queued', 'running', 'waiting_retry')");
+        $schedule = $this->app->settings->schedule();
+        $created = $this->app->scheduler->enqueueStandard((int) $schedule['id'], '2026-10-02', $schedule);
+        $this->app->worker->run(20);
+        $this->assertSame([], $this->probes);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM provider_requests')->fetchColumn());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM episodes WHERE edition_id = ' . (int) $created['edition_id'])->fetchColumn());
+    }
+}

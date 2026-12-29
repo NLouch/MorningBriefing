@@ -30,6 +30,10 @@ Fixture adapters are used when provider keys are absent. In fixture mode, enable
 
 To try real news without turning on paid providers, add an RSS or Atom feed on the Sources page, enable it and start a **live-feed run**. Then choose **Run worker now**. The run fetches your enabled real feeds, clusters and scores their stories, and stops after selection for review in the editorial studio and run inspector. Fixture runs stay separate. See `docs/adr/010-live-feeds.md`.
 
+## Provider setup
+
+Open **Provider setup** in the newsroom to prepare credentials, model IDs, two presenter voices, spending limits and prices. To save credentials in the newsroom, first set a separate `credentials.encryption_key` of at least 32 characters in `config/local.php`, or `CREDENTIAL_ENCRYPTION_KEY`. Keys can also stay in server configuration, which takes precedence. This setup does not enable any paid stage. See `docs/adr/011-provider-setup.md`.
+
 ## Tests
 
 ```bash
