@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace MorningBrief\Tests\Integration;
 
 use MorningBrief\Application\App;
+use MorningBrief\Application\IngestService;
 use MorningBrief\Http\Request;
+use MorningBrief\Infrastructure\Clock;
 use PHPUnit\Framework\TestCase;
 
 final class IngestAndSelectTest extends TestCase
@@ -65,12 +67,16 @@ final class IngestAndSelectTest extends TestCase
         $run->execute([$created['public_id']]);
         $row = $run->fetch();
         $this->assertNotSame('published', $row['state']);
-        $this->assertSame('package', $row['current_stage']);
+        $this->assertSame('validate', $row['current_stage']);
         $this->assertSame('failed', $row['state']);
         $stages = $this->app->db->pdo()->query('SELECT stage_key, state FROM stage_runs WHERE run_id = ' . (int) $row['id'])->fetchAll(\PDO::FETCH_KEY_PAIR);
         $this->assertSame('succeeded', $stages['artwork']);
-        $this->assertSame('blocked', $stages['package']);
-        $this->assertArrayNotHasKey('validate', $stages);
+        $this->assertSame('succeeded', $stages['package']);
+        $this->assertSame('blocked', $stages['validate']);
+        $this->assertArrayNotHasKey('publish', $stages);
+        $blocked = $this->app->db->pdo()->query('SELECT error_code, error_summary FROM runs WHERE id = ' . (int) $row['id'])->fetch();
+        $this->assertSame('blocked_validate', $blocked['error_code']);
+        $this->assertStringStartsWith('Validation is not available in this slice.', $blocked['error_summary']);
         $this->assertSame(0, (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM episodes')->fetchColumn());
         $artwork = $this->app->artwork->artworkForRun((int) $row['id']);
         $this->assertNotNull($artwork);
@@ -135,6 +141,12 @@ final class IngestAndSelectTest extends TestCase
         $this->assertStringContainsString('Fixture assembly', $inspector->body);
         $this->assertStringContainsString('labelled fixture material', $inspector->body);
         $this->assertStringContainsString('fixture artwork 600×600', $inspector->body);
+        foreach ([$studio->body, $inspector->body] as $body) {
+            $this->assertStringContainsString('Fixture package', $body);
+            $this->assertStringContainsString('<summary>Transcript (', $body);
+            $this->assertStringContainsString('/admin/packages/', $body);
+            $this->assertStringNotContainsString('Packaging and publication stay blocked', $body);
+        }
         $this->assertStringNotContainsString('Artwork and publication stay blocked', $inspector->body);
         $this->assertStringNotContainsString('Audio and publication stay blocked', $inspector->body);
 
@@ -307,7 +319,7 @@ final class IngestAndSelectTest extends TestCase
         $this->assertSame(1, $this->app->artwork->requeueBlocked());
         $this->assertSame(0, $this->app->artwork->requeueBlocked());
         $this->app->worker->run(5);
-        $this->assertSame('package', $pdo->query('SELECT current_stage FROM runs WHERE id = ' . $runId)->fetchColumn());
+        $this->assertSame('validate', $pdo->query('SELECT current_stage FROM runs WHERE id = ' . $runId)->fetchColumn());
 
         $fresh = $this->app->artwork->artworkForRun($runId);
         $this->assertNotNull($fresh);
@@ -350,6 +362,123 @@ final class IngestAndSelectTest extends TestCase
         $pdo->exec("UPDATE artifacts SET kind = 'fixture_assembly' WHERE id = {$originalId}");
         $restored = $this->app->assemble->assemble(['run_id' => $runId]);
         $this->assertSame($originalId, $restored['progress']['assembly_artifact_id']);
+    }
+
+    public function testFixturePackageIsPrivateIdempotentAndBlockedWhenLive(): void
+    {
+        $pdo = $this->app->db->pdo();
+        $find = "SELECT owner_id FROM artifact_refs WHERE owner_type = 'run' AND role = 'fixture_package' ORDER BY owner_id LIMIT 1";
+        $runId = (int) $pdo->query($find)->fetchColumn();
+        if ($runId === 0) {
+            $this->testFixtureIngestSelectsStoriesAndDoesNotPublish();
+            $runId = (int) $pdo->query($find)->fetchColumn();
+        }
+        $unit = ['run_id' => $runId];
+        $this->app->package->package($unit);
+        $package = $this->app->package->packageForRun($runId);
+        $this->assertNotNull($package);
+        $manifest = $package['manifest'];
+        $assembly = $this->app->assemble->assemblyForRun($runId);
+        $artwork = $this->app->artwork->artworkForRun($runId);
+        $this->assertTrue($manifest['fixture']);
+        $this->assertFalse($manifest['publishable']);
+        $this->assertSame((int) $assembly['id'], $manifest['audio']['artifact_id']);
+        $this->assertSame('audio/wav', $manifest['audio']['mime']);
+        $this->assertSame((int) $artwork['id'], $manifest['artwork']['artifact_id']);
+        $this->assertSame((int) $assembly['duration_ms'], $manifest['duration_ms']);
+        $this->assertSame(0, $manifest['chapters'][0]['start_ms']);
+        $this->assertSame($manifest['duration_ms'], end($manifest['chapters'])['end_ms']);
+        $script = $pdo->query('SELECT s.display_text FROM segments s JOIN scripts sc ON sc.id = s.script_id WHERE sc.run_id = ' . $runId . ' ORDER BY s.position')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame($script, array_column($manifest['lines'], 'text'));
+
+        $cookies = ['mb_session' => $this->app->auth->issueSession(1), 'mb_csrf' => $this->csrfCookie];
+        $manifestResponse = $this->app->handle($this->request('GET', '/admin/packages/' . (int) $package['id'], [], $cookies));
+        $this->assertSame(200, $manifestResponse->status);
+        $this->assertSame('application/json; charset=utf-8', $manifestResponse->headers['Content-Type']);
+        $this->assertSame('private, no-store', $manifestResponse->headers['Cache-Control']);
+        $transcriptUrl = '/admin/packages/' . (int) $package['transcript_id'];
+        $transcript = $this->app->handle($this->request('GET', $transcriptUrl, [], $cookies));
+        $this->assertSame('text/plain; charset=utf-8', $transcript->headers['Content-Type']);
+        $text = (string) file_get_contents((string) $transcript->file);
+        $this->assertStringStartsWith('FIXTURE TEST MATERIAL', $text);
+        $this->assertStringContainsString((string) $script[2], $text);
+        $guest = $this->app->handle($this->request('GET', $transcriptUrl));
+        $this->assertSame(303, $guest->status);
+        $this->assertStringStartsWith('/login', $guest->headers['Location']);
+        $this->assertSame(404, $this->app->handle($this->request('GET', '/admin/packages/' . (int) $artwork['id'], [], $cookies))->status);
+        $archive = $this->app->handle($this->request('GET', '/episodes', [], $cookies));
+        $this->assertSame(200, $archive->status);
+        $this->assertStringNotContainsString('/admin/packages/', $archive->body);
+        $this->assertStringNotContainsString('Fixture briefing', $this->app->feed->rss('unused'));
+
+        $again = $this->app->package->package($unit);
+        $this->assertSame((int) $package['id'], $again['progress']['package_artifact_id']);
+
+        $drop = static fn (string $role) => $pdo->prepare("DELETE FROM artifact_refs WHERE owner_type = 'run' AND owner_id = ? AND role = ?")->execute([$runId, $role]);
+        $attach = static fn (int $id, string $role) => $pdo->prepare("INSERT INTO artifact_refs (artifact_id, owner_type, owner_id, role) VALUES (?, 'run', ?, ?)")->execute([$id, $runId, $role]);
+        $drop('fixture_package');
+        $this->assertSame((int) $package['id'], $this->app->package->package($unit)['progress']['package_artifact_id']);
+
+        $drop('fixture_artwork');
+        $this->assertNull($this->app->package->packageForRun($runId));
+        $this->assertSame('package_no_artwork', $this->app->package->package($unit)['error']);
+        $attach((int) $artwork['id'], 'fixture_artwork');
+        $drop('fixture_assembly');
+        $this->assertSame('package_no_assembly', $this->app->package->package($unit)['error']);
+        $attach((int) $assembly['id'], 'fixture_assembly');
+        $drop('fixture_package');
+        $segment = $pdo->query('SELECT s.id, s.clip_artifact_id FROM segments s JOIN scripts sc ON sc.id = s.script_id WHERE sc.run_id = ' . $runId . ' ORDER BY s.position LIMIT 1')->fetch();
+        $pdo->exec('UPDATE segments SET clip_artifact_id = NULL WHERE id = ' . (int) $segment['id']);
+        $this->assertSame('package_missing_clip', $this->app->package->package($unit)['error']);
+        $pdo->exec('UPDATE segments SET clip_artifact_id = ' . (int) $segment['clip_artifact_id'] . ' WHERE id = ' . (int) $segment['id']);
+
+        $pdo->exec("DELETE FROM stage_runs WHERE run_id = {$runId} AND stage_key = 'validate'");
+        $pdo->exec("UPDATE stage_runs SET state = 'pending' WHERE run_id = {$runId} AND stage_key = 'package'");
+        $pdo->exec("UPDATE runs SET state = 'queued', error_code = NULL, current_stage = 'package' WHERE id = {$runId}");
+        $live = mb_boot(['mode' => 'production', 'adapter_mode' => 'live']);
+        $live->worker->run(5);
+        $this->assertSame('package_unverified', $pdo->query('SELECT error_code FROM runs WHERE id = ' . $runId)->fetchColumn());
+        $this->assertNull($this->app->package->packageForRun($runId));
+
+        $pdo->exec("UPDATE runs SET error_code = 'blocked_package' WHERE id = {$runId}");
+        $this->assertSame(1, $this->app->package->requeueBlocked());
+        $this->assertSame(0, $this->app->package->requeueBlocked());
+        $this->app->worker->run(5);
+        $this->assertSame('blocked_validate', $pdo->query('SELECT error_code FROM runs WHERE id = ' . $runId)->fetchColumn());
+        $this->assertSame((int) $package['id'], (int) $this->app->package->packageForRun($runId)['id']);
+        $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM episodes')->fetchColumn());
+        $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM chapters')->fetchColumn());
+    }
+
+    public function testFixtureRunBeforeTheCutoffKeepsItsFixtureStories(): void
+    {
+        $pdo = $this->app->db->pdo();
+        if ((int) $pdo->query("SELECT COUNT(*) FROM sources WHERE host = 'news.example.test' AND enabled = 1")->fetchColumn() === 0) {
+            $this->testFixtureIngestSelectsStoriesAndDoesNotPublish();
+        }
+        $schedule = $this->app->settings->schedule();
+        $this->assertNotNull($schedule);
+        $this->assertStringStartsWith('04:30', (string) $schedule['cutoff_local']);
+        $created = $this->app->scheduler->enqueueStandard((int) $schedule['id'], '2026-11-20', $schedule, 'review');
+        $this->assertNotNull($created);
+        $runId = (int) $created['run_id'];
+
+        // 01:00 Europe/London, well before the 04:30 cutoff.
+        $clock = new Clock(new \DateTimeImmutable('2026-11-20 01:00:00', new \DateTimeZone('UTC')));
+        $ingest = new IngestService($this->app->db, $this->app->settings, $this->app->adapters, $clock);
+        $this->assertSame('succeeded', $ingest->ingest(['run_id' => $runId])['state']);
+
+        $rejections = $pdo->query('SELECT title_redacted, reason FROM ingest_rejections WHERE run_id = ' . $runId)->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertArrayNotHasKey('Fixture council opens new library wing', $rejections);
+        $this->assertArrayNotHasKey('Fixture Westminster debate on local libraries', $rejections);
+        $this->assertSame('outside_lookback', $rejections['Fixture stale notice from last week']);
+        $this->assertSame('future_dated', $rejections['Fixture item dated after the edition cutoff']);
+
+        $selection = $this->app->selection->select(['run_id' => $runId]);
+        $this->assertGreaterThan(0, $selection['progress']['clusters']);
+        $debate = $pdo->query("SELECT published_at FROM articles WHERE canonical_url = 'https://news.example.test/westminster-libraries'")->fetchColumn();
+        $this->assertSame('2026-11-20 03:30:00.000000', $debate);
+        $pdo->exec("UPDATE runs SET state = 'cancelled' WHERE id = {$runId}");
     }
 
     /** @param array<string, mixed> $post @param array<string, string> $cookies */

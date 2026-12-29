@@ -43,7 +43,7 @@ final class AssembleService
                     'assembly_artifact_id' => (int) $existing['id'],
                     'duration_ms' => (int) $existing['duration_ms'],
                     'fixture' => true,
-                    'note' => 'The stored fixture assembly was reused. It is labelled test audio. Fixture artwork can follow. Packaging and publication stay blocked.',
+                    'note' => 'The stored fixture assembly was reused. It is labelled test audio. Fixture artwork and packaging can follow. Validation and publication stay blocked.',
                 ],
             ];
         }
@@ -105,7 +105,7 @@ final class AssembleService
                 'clips' => count($wavs),
                 'duration_ms' => FixtureJoin::durationMs($joined),
                 'fixture' => true,
-                'note' => 'The fixture clips were joined into one labelled file. It is test audio, not speech. Fixture artwork can follow. Packaging and publication stay blocked.',
+                'note' => 'The fixture clips were joined into one labelled file. It is test audio, not speech. Fixture artwork and packaging can follow. Validation and publication stay blocked.',
             ],
         ];
     }

@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This slice draws one labelled fixture cover after fixture assembly. Packaging and publication stay blocked.
+This slice gathers fixture audio, a cover, a transcript and chapter timings into one labelled test package. Validation and publication stay blocked.
 
 Still required before release:
 
@@ -12,7 +12,7 @@ Still required before release:
 - Live feed ingest against Nik’s chosen sources
 - Wider Brave search after credentials, budget and setup
 - Live TTS, generated artwork and its compositor, and verified assembly
-- Packaging and validation of audio, artwork, chapters and transcript
+- Production packaging and validation of audio, artwork, chapters, transcript and the candidate feed
 - Real CloudConvert or Transloadit test job
 - Atomic publication, media range gateway for stored MP3s, Apple Podcasts playback check
 - SMTP notifications
