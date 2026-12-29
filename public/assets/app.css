@@ -186,3 +186,9 @@ fieldset.setup-card legend { font-weight: 600; padding: 0 0.4rem; }
 .live-draft-progress p { margin: 0; }
 .admin .live-draft a.button { color: #06221e; }
 .live-draft-block h3 { margin-bottom: 0.4rem; }
+.live-audio audio { display: block; width: 100%; max-width: 40rem; margin: 0.5rem 0; }
+.live-audio-chapters { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.25rem; }
+.live-audio-chapters button { text-align: left; justify-content: flex-start; gap: 0.6rem; min-height: 36px; padding: 0.3rem 0.75rem; font-weight: 500; }
+.live-time { font-variant-numeric: tabular-nums; flex: none; }
+.live-sample { margin-top: 1.25rem; }
+.live-sample-clip { margin-bottom: 0.75rem; }

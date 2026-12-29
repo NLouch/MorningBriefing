@@ -13,8 +13,8 @@ if ($d !== null || !empty($ld['eligible'])): ?>
         <p>Research the included stories and write a two-presenter script with OpenAI. You will see the estimated cost before anything is spent.</p>
         <p><a class="button" href="<?= $e($ldUrl) ?>">Review cost</a></p>
     <?php else: $pr = $ld['progress']; ?>
-        <p class="muted-admin">This is an unpublished draft. Audio and publication stay off. Research uses the stored feed headlines and short summaries only.</p>
-        <p>Spent <?= $e($ldMoney($ld['spend']['committed'])) ?><?= $ld['spend']['reserved'] > 0 ? ' · ' . $e($ldMoney($ld['spend']['reserved'])) . ' reserved' : '' ?> <span class="muted-admin">· estimated <?= $e($ldAbout((int) $d['estimate_micros'])) ?>, limit for this confirmation <?= $e(Money::gbpFromMicros((int) (ceil((int) $d['ceiling_micros'] / 10000) * 10000))) ?></span></p>
+        <p class="muted-admin">This is an unpublished draft. Publication stays off. Research uses <?= isset($d['plan']['version']) ? 'headlines and short source excerpts' : 'the stored feed headlines and short summaries only' ?>.</p>
+        <p><?= isset($live_audio) && $live_audio !== null ? 'Run spend' : 'Spent' ?> <?= $e($ldMoney($ld['spend']['committed'])) ?><?= $ld['spend']['reserved'] > 0 ? ' · ' . $e($ldMoney($ld['spend']['reserved'])) . ' reserved' : '' ?> <span class="muted-admin">· estimated <?= $e($ldAbout((int) $d['estimate_micros'])) ?>, limit for this confirmation <?= $e(Money::gbpFromMicros((int) (ceil((int) $d['ceiling_micros'] / 10000) * 10000))) ?></span></p>
         <?php if ($d['state'] === 'active'): ?>
             <form method="post" action="<?= $e($ldUrl . '/advance') ?>" class="live-draft-progress" data-live-draft data-done="<?= (int) $pr['done'] ?>">
                 <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
@@ -27,7 +27,7 @@ if ($d !== null || !empty($ld['eligible'])): ?>
             <p class="error" role="alert"><?= $e((string) $d['error_summary']) ?></p>
             <?php if ($ld['eligible']): ?><p><a class="button" href="<?= $e($ldUrl) ?>">Review cost to try again</a></p><?php endif; ?>
         <?php else: ?>
-            <p class="ok-text">The live draft is ready for review. The run stops here, before audio.</p>
+            <p class="ok-text">The live draft is ready for review. <a href="#live-audio">Go to review audio</a></p>
         <?php endif; ?>
 
         <?php if (!empty($script['live'])):
@@ -70,11 +70,11 @@ if ($d !== null || !empty($ld['eligible'])): ?>
                                 <span><strong><?= $e($c['claim_id']) ?></strong> · <?= $e(str_replace('_', ' ', $c['classification'])) ?> · <?= $e($c['status']) ?> · <?= $e($c['corroboration']) ?></span>
                                 <span><?= $e($c['assertion']) ?></span>
                                 <?php if ($c['qualification'] !== ''): ?><span class="muted-admin"><?= $e($c['qualification']) ?></span><?php endif; ?>
-                                <span>Source: <?php foreach ($c['source_ids'] as $ref): ?><a href="<?= $e($srcs[$ref]['canonical_url']) ?>" target="_blank" rel="noopener noreferrer"><?= $e($srcs[$ref]['publisher']) ?></a> <?php endforeach; ?></span>
+                                <span>Source: <?php foreach ($c['source_ids'] as $ref): ?><a href="<?= $e($srcs[$ref]['canonical_url']) ?>" target="_blank" rel="noopener noreferrer"><?= $e($srcs[$ref]['publisher']) ?></a><?= ($srcs[$ref]['source_type'] ?? '') === 'article_excerpt' ? ' (page excerpt)' : '' ?> <?php endforeach; ?></span>
                             </li>
                         <?php endforeach; ?>
                         </ul>
-                        <?php if ($pk['unknowns'] !== []): ?><p class="muted-admin">Unclear from the feed summaries: <?= $e(implode(' ', $pk['unknowns'])) ?></p><?php endif; ?>
+                        <?php if ($pk['unknowns'] !== []): ?><p class="muted-admin">Unclear from the sources: <?= $e(implode(' ', $pk['unknowns'])) ?></p><?php endif; ?>
                     </article>
                 <?php endforeach; ?>
             </div>

@@ -49,6 +49,21 @@ final class Response
         echo $this->body;
     }
 
+    /** @return array{0:int,1:int}|false|null Null for the whole file, false when unsatisfiable. */
+    public static function range(?string $header, int $size): array|false|null
+    {
+        if ($header === null || preg_match('/^bytes=(\d*)-(\d*)$/', trim($header), $m) !== 1 || ($m[1] === '' && $m[2] === '')) {
+            return null;
+        }
+        if ($m[1] === '') {
+            $tail = (int) $m[2];
+            return $tail === 0 || $size === 0 ? false : [max(0, $size - $tail), $size - 1];
+        }
+        $start = (int) $m[1];
+        $end = $m[2] === '' ? $size - 1 : min((int) $m[2], $size - 1);
+        return $start >= $size || $start > $end ? false : [$start, $end];
+    }
+
     private function sendFile(): void
     {
         $path = $this->file;
@@ -60,20 +75,20 @@ final class Response
         header('Accept-Ranges: bytes');
         header('Content-Length: ' . $size);
         $range = $_SERVER['HTTP_RANGE'] ?? null;
-        if (!is_string($range) || !preg_match('/bytes=(\d*)-(\d*)/', $range, $m)) {
+        $span = self::range(is_string($range) ? $range : null, $size);
+        if ($span === null) {
             if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'HEAD') {
                 readfile($path);
             }
             return;
         }
-        $start = $m[1] === '' ? 0 : (int) $m[1];
-        $end = $m[2] === '' ? $size - 1 : (int) $m[2];
-        if ($start > $end || $start >= $size) {
+        if ($span === false) {
             http_response_code(416);
             header('Content-Range: bytes */' . $size);
+            header('Content-Length: 0');
             return;
         }
-        $end = min($end, $size - 1);
+        [$start, $end] = $span;
         http_response_code(206);
         header('Content-Range: bytes ' . $start . '-' . $end . '/' . $size);
         header('Content-Length: ' . ($end - $start + 1));

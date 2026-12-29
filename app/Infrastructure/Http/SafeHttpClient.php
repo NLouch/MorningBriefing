@@ -144,6 +144,9 @@ final class SafeHttpClient
         $body = '';
         $tooLarge = false;
         $headerList = ['User-Agent: MorningBrief/0.1 (+https://niklouch.com/projects/MorningBriefing/)', 'Accept: application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5'];
+        if (isset($headers['Accept'])) {
+            array_pop($headerList);
+        }
         foreach ($headers as $name => $value) {
             $headerList[] = $name . ': ' . str_replace(["\r", "\n"], '', $value);
         }

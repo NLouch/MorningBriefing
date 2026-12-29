@@ -28,7 +28,7 @@ final class LiveDraftService
     public const MAX_ATTEMPTS = 2;
     public const MAX_ROUNDS = 3;
     private const WAIT_LIMIT = 3600;
-    private const SCRIPT_CHARS_PER_STORY = 4000;
+    private const SCRIPT_CHARS_PER_STORY = 5500;
 
     public function __construct(
         private readonly Database $db,
@@ -40,6 +40,7 @@ final class LiveDraftService
         private readonly Clock $clock,
         private readonly Logger $logger,
         private readonly string $appKey,
+        private readonly ?SourceEnricher $enricher = null,
     ) {
     }
 
@@ -100,7 +101,8 @@ final class LiveDraftService
         $batches = array_chunk($plan['stories'], self::STORIES_PER_CALL);
         foreach ($batches as $i => $batch) {
             if (!in_array($i, $done, true)) {
-                $calls[] = $this->size('research', $i, count($batch), LiveDraftContent::researchInstructions() . LiveDraftContent::researchInput($batch), $plan, $prices['research']);
+                $extra = isset($plan['version']) ? str_repeat('x', 1500 * count($batch)) : '';
+                $calls[] = $this->size('research', $i, count($batch), LiveDraftContent::researchInstructions() . LiveDraftContent::researchInput($batch) . $extra, $plan, $prices['research']);
             }
         }
         $scriptInput = LiveDraftContent::scriptInstructions() . str_repeat('x', self::SCRIPT_CHARS_PER_STORY * count($plan['stories']));
@@ -156,7 +158,7 @@ final class LiveDraftService
         $stmt->execute([(int) $run['id']]);
         $included = $stmt->fetchAll();
         $articles = $this->db->pdo()->prepare(
-            'SELECT a.*, s.host, s.publisher AS source_publisher, s.independence_group FROM story_articles sa
+            'SELECT a.*, s.normalized_url, s.host, s.publisher AS source_publisher, s.independence_group FROM story_articles sa
              JOIN articles a ON a.id = sa.article_id JOIN sources s ON s.id = a.source_id
              WHERE sa.story_id = ? AND s.enabled = 1 ORDER BY a.published_at DESC, a.id LIMIT 10'
         );
@@ -175,6 +177,12 @@ final class LiveDraftService
                     continue;
                 }
                 $key = 's' . (count($stories) + 1);
+                $text = mb_substr((string) $a['allowed_excerpt'], 0, 500);
+                $kind = 'feed_summary';
+                if (is_string($meta['excerpt'] ?? null) && !$exclusions->evaluate($meta['excerpt'], $rules)['blocked']) {
+                    $text = mb_substr($meta['excerpt'], 0, \MorningBrief\Infrastructure\Adapters\ArticleExcerpt::LIMIT);
+                    $kind = 'feed_excerpt';
+                }
                 $sources[] = [
                     'key' => $key . '-' . (count($sources) + 1),
                     'article_id' => (int) $a['id'],
@@ -182,7 +190,9 @@ final class LiveDraftService
                     'publisher' => (string) ($a['publisher'] ?: ($a['source_publisher'] ?: $a['host'])),
                     'group' => (string) ($a['independence_group'] ?: $a['host']),
                     'title' => LiveDraftContent::redact((string) $a['title']),
-                    'text' => LiveDraftContent::redact(mb_substr((string) $a['allowed_excerpt'], 0, 500)),
+                    'text' => LiveDraftContent::redact($text),
+                    'kind' => $kind,
+                    'feed' => (string) $a['normalized_url'],
                     'published' => $a['published_at'] === null ? 'unknown' : substr((string) $a['published_at'], 0, 16),
                     'retrieved' => substr((string) $a['retrieved_at'], 0, 16),
                 ];
@@ -212,6 +222,7 @@ final class LiveDraftService
             'max_minutes' => max($minutes, (int) ($format['max_minutes'] ?? 20)),
             'wpm' => $wpm,
             'target_words' => $minutes * $wpm,
+            'version' => 2,
         ];
     }
 
@@ -219,14 +230,14 @@ final class LiveDraftService
     {
         $in = (int) ceil(strlen($input) / 3.5) + 400;
         if ($role === 'research') {
-            $maxOut = min(16000, 5000 + 2500 * $stories);
-            $typicalOut = 800 + 500 * $stories;
+            $maxOut = min(18000, 6000 + 3000 * $stories);
+            $typicalOut = 1000 + 700 * $stories;
         } else {
             $visible = (int) ceil($plan['target_words'] * 2.2);
             $maxOut = max(12000, min(32000, $visible * 2 + 8000));
             $typicalOut = $visible + 2000;
         }
-        $typicalIn = $role === 'script' ? intdiv($in, 2) : $in;
+        $typicalIn = intdiv($in, 2);
         $cost = static fn (int $tokens): int => $price === null ? 0 : SetupService::estimate($price['per_unit_micros'], $price['quantity'], $tokens);
         return [
             'role' => $role,
@@ -365,6 +376,14 @@ final class LiveDraftService
         }
         if ($next === null) {
             throw new \UnexpectedValueException('The live draft could not continue.');
+        }
+        if ($next['role'] === 'research' && isset($plan['version']) && $this->enricher !== null && !in_array($next['batch'], $plan['enriched'] ?? [], true)) {
+            $offset = $next['batch'] * self::STORIES_PER_CALL;
+            $batch = $this->enricher->enrich(array_slice($plan['stories'], $offset, self::STORIES_PER_CALL), $this->settings->exclusions());
+            array_splice($plan['stories'], $offset, count($batch), $batch);
+            $plan['enriched'][] = $next['batch'];
+            $this->db->pdo()->prepare('UPDATE live_drafts SET plan_json = ?, updated_at = ? WHERE id = ?')->execute([self::json($plan), $this->db->now(), $draft['id']]);
+            return;
         }
         $this->sendCall($draft, $next);
     }
@@ -526,14 +545,14 @@ final class LiveDraftService
                         ->execute([$storyId, $runId, $claim['claim_id'], $claim['assertion'], $claim['classification'], $claim['status'], $now, $claim['qualification'], $claim['corroboration'], $now]);
                     $claimId = (int) $pdo->lastInsertId();
                     foreach ($claim['source_ids'] as $ref) {
-                        $pdo->prepare("INSERT INTO claim_sources (claim_id, article_id, relationship, evidence_note) VALUES (?, ?, 'supports', 'Stored feed summary.')")->execute([$claimId, $articles[$ref]]);
+                        $pdo->prepare("INSERT INTO claim_sources (claim_id, article_id, relationship, evidence_note) VALUES (?, ?, 'supports', 'Stored source excerpt.')")->execute([$claimId, $articles[$ref]]);
                     }
                 }
             }
             $this->setCall((int) $call['id'], 'done');
             if (count($this->doneBatches((int) $draft['id'])) === count(array_chunk($draft['plan']['stories'], self::STORIES_PER_CALL))) {
                 $count = (int) $pdo->query('SELECT COUNT(*) FROM research_packets WHERE run_id = ' . $runId)->fetchColumn();
-                $this->recordStage($runId, 'research', ['researched' => $count, 'feed_mode' => FeedMode::LIVE_FEEDS, 'note' => 'Live research stored from feed summaries.']);
+                $this->recordStage($runId, 'research', ['researched' => $count, 'feed_mode' => FeedMode::LIVE_FEEDS, 'note' => 'Live research stored from source excerpts.']);
                 $pdo->prepare("UPDATE live_drafts SET stage = 'script', updated_at = ? WHERE id = ?")->execute([$now, $draft['id']]);
             }
             $pdo->commit();
@@ -561,7 +580,7 @@ final class LiveDraftService
                 $insert->execute([$scriptId, $s['chapter_id'], $s['segment_id'], $s['speaker_id'], $voice['id'] ?? null, $s['order'], $s['display_text'], $s['spoken_text'], self::json($s['claim_ids']), $s['estimated_seconds'] * 1000, hash('sha256', $s['speaker_id'] . $s['spoken_text'])]);
             }
             $this->setCall((int) $call['id'], 'done');
-            $this->recordStage($runId, 'script', ['segments' => count($script['segments']), 'feed_mode' => FeedMode::LIVE_FEEDS, 'note' => 'Live draft script stored. The run stops here, before synthesis.']);
+            $this->recordStage($runId, 'script', ['segments' => count($script['segments']), 'feed_mode' => FeedMode::LIVE_FEEDS, 'note' => 'Live draft script stored.']);
             $pdo->prepare("UPDATE live_drafts SET state = 'done', stage = 'done', updated_at = ? WHERE id = ?")->execute([$now, $draft['id']]);
             $pdo->commit();
         } catch (\Throwable $e) {

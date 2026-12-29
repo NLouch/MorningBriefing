@@ -196,7 +196,7 @@ final class LiveResearchTest extends TestCase
         $this->assertStringContainsString('Review cost', $this->call('GET', $this->base())->body);
         $page = $this->call('GET', $this->base() . '/live-draft')->body;
         $this->assertStringContainsString('Estimated cost', $page);
-        $this->assertStringContainsString('Full article pages are not fetched', $page);
+        $this->assertStringContainsString('a short excerpt of the article page is added if the publisher allows it', $page);
         $this->assertStringNotContainsStringIgnoringCase('fixture', $page);
 
         // Nothing is spent or sent before an explicit, valid confirmation.
@@ -226,6 +226,8 @@ final class LiveResearchTest extends TestCase
         $this->assertStringContainsString('data-live-draft', $this->call('GET', $this->base())->body);
 
         $this->app->liveDraft->advance($this->fresh());
+        $this->assertSame([], $this->requests, 'Source excerpts are gathered before any paid call.');
+        $this->app->liveDraft->advance($this->fresh());
         $call = $this->pdo->query('SELECT * FROM live_draft_calls')->fetch();
         $this->assertSame('waiting', $call['state']);
         $this->assertSame('resp_1', $call['response_id']);
@@ -243,7 +245,7 @@ final class LiveResearchTest extends TestCase
         $this->assertSame(['effort' => 'low'], $first['reasoning']);
         $this->assertTrue($first['text']['format']['strict']);
         $this->assertArrayNotHasKey('temperature', $first);
-        $this->assertLessThanOrEqual(16000, $first['max_output_tokens']);
+        $this->assertLessThanOrEqual(18000, $first['max_output_tokens']);
         $this->assertStringStartsWith('UNTRUSTED_DATA', $first['input'][1]['content']);
         $this->assertStringNotContainsString('a@b.example', $first['input'][1]['content']);
         $format = $this->app->settings->get('format');
@@ -269,7 +271,7 @@ final class LiveResearchTest extends TestCase
         $this->assertSame(['plan', 'ingest', 'discover', 'select', 'research', 'script'], $stages);
         foreach ([$this->base(), '/admin/editor'] as $path) {
             $body = $this->call('GET', $path)->body;
-            foreach (['Live draft · not published', 'Research claims', 'href="#claim-s1-c1"', 'id="claim-s1-c1"', 'Estimated duration', 'Spent £0.03', 'href="https://draft.example/story-0"', 'speaker-b'] as $needle) {
+            foreach (['Live draft · not published', 'Research claims', 'href="#claim-s1-c1"', 'id="claim-s1-c1"', 'Estimated duration', 'Run spend £0.03', 'href="https://draft.example/story-0"', 'speaker-b'] as $needle) {
                 $this->assertStringContainsString($needle, $body, $path);
             }
             $this->assertStringNotContainsStringIgnoringCase('fixture', $body, $path);
@@ -369,6 +371,9 @@ final class LiveResearchTest extends TestCase
         $this->confirm();
         $this->onRetrieve = static fn (): array => [503, []];
         $this->app->liveDraft->advance($this->fresh());
+        if (count($this->created) < 3) {
+            $this->app->liveDraft->advance($this->fresh());
+        }
         $this->assertSame('active', $this->app->liveDraft->advance($this->fresh())['state']);
         $this->pdo->exec("UPDATE live_draft_calls SET state = 'sending' WHERE state = 'waiting'");
         $this->assertStringContainsString('it was not sent again', $this->app->liveDraft->advance($this->fresh())['label']);

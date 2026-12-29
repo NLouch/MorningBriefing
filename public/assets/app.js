@@ -74,3 +74,53 @@ if (liveDraft) {
   };
   setTimeout(tick, 300);
 }
+
+const liveAudio = document.querySelector("form[data-live-audio]");
+if (liveAudio) {
+  const label = liveAudio.querySelector("[data-live-draft-label]");
+  const bar = liveAudio.querySelector("progress");
+  let failures = 0;
+  liveAudio.querySelector("button").hidden = true;
+  const tick = async () => {
+    try {
+      const response = await fetch(liveAudio.action, {
+        method: "POST",
+        body: new URLSearchParams(new FormData(liveAudio)),
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+      });
+      if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) {
+        throw new Error("progress");
+      }
+      const data = await response.json();
+      failures = 0;
+      if (data.state !== "active") {
+        window.location.reload();
+        return;
+      }
+      const stalled = data.done === bar.value;
+      label.textContent = data.label;
+      bar.value = data.done;
+      setTimeout(tick, stalled ? 3000 : 200);
+    } catch (error) {
+      failures += 1;
+      if (failures >= 5) {
+        label.textContent = "Progress updates stopped. Reload this page to continue.";
+        return;
+      }
+      label.textContent = "Reconnecting to continue audio…";
+      setTimeout(tick, 5000 * failures);
+    }
+  };
+  setTimeout(tick, 300);
+}
+
+const livePlayer = document.getElementById("live-audio-player");
+if (livePlayer) {
+  document.querySelectorAll("[data-seek]").forEach((button) => {
+    button.addEventListener("click", () => {
+      livePlayer.currentTime = Number(button.dataset.seek) / 1000;
+      livePlayer.play().catch(() => {});
+    });
+  });
+}

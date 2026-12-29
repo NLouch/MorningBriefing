@@ -45,10 +45,11 @@ final class App
     public SetupService $setup;
     public PaidCallGate $gate;
     public LiveDraftService $liveDraft;
+    public LiveAudioService $liveAudio;
     private SetupController $setupController;
 
     /** @param array<string, mixed> $config */
-    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null, ?\MorningBrief\Infrastructure\Adapters\OpenAiResponses $openai = null)
+    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null, ?\MorningBrief\Infrastructure\Adapters\OpenAiResponses $openai = null, ?\MorningBrief\Infrastructure\Adapters\ElevenLabsSpeech $speech = null)
     {
         date_default_timezone_set('UTC');
         $this->clock = $clock ?? new Clock();
@@ -66,7 +67,8 @@ final class App
         $this->audit = new Audit($this->db);
         $this->store = new FileStore($config['paths']['storage']);
         $this->logger = new Logger($config['paths']['storage'] . '/logs');
-        $this->adapters = new AdapterFactory($config, $http ?? new \MorningBrief\Infrastructure\Http\SafeHttpClient());
+        $http ??= new \MorningBrief\Infrastructure\Http\SafeHttpClient();
+        $this->adapters = new AdapterFactory($config, $http);
         $this->scheduler = new SchedulerService($this->db, $this->settings, $this->clock, feedMode: $this->adapters->useFixtures() ? FeedMode::FIXTURE : FeedMode::STANDARD);
         $this->ingest = new IngestService($this->db, $this->settings, $this->adapters, $this->clock);
         $this->selection = new SelectionService($this->db, $this->settings);
@@ -89,7 +91,8 @@ final class App
         $this->setup = new SetupService($this->db, $this->settings, $credentials, $config);
         $this->gate = new PaidCallGate($this->db, $this->setup, $this->adapters, $this->clock);
         $probe = $probeFactory !== null ? $probeFactory($this->setup) : new ProviderProbe($this->setup);
-        $this->liveDraft = new LiveDraftService($this->db, $this->settings, $this->setup, $this->gate, $openai ?? \MorningBrief\Infrastructure\Adapters\OpenAiResponses::fromConfig($config), $this->audit, $this->clock, $this->logger, (string) $config['key']);
+        $this->liveDraft = new LiveDraftService($this->db, $this->settings, $this->setup, $this->gate, $openai ?? \MorningBrief\Infrastructure\Adapters\OpenAiResponses::fromConfig($config), $this->audit, $this->clock, $this->logger, (string) $config['key'], new SourceEnricher($http));
+        $this->liveAudio = new LiveAudioService($this->db, $this->settings, $this->setup, $this->gate, $speech ?? \MorningBrief\Infrastructure\Adapters\ElevenLabsSpeech::fromConfig($config), $this->store, $this->audit, $this->logger, (string) $config['key']);
         $this->setupController = new SetupController($this->setup, $this->gate, $probe, $this->audit, $this->view, (string) ($config['base_path'] ?? ''));
     }
 
@@ -241,7 +244,18 @@ final class App
                 'package' => $this->package->packageForRun((int) $run['id']),
                 'validation' => $this->validate->validationForRun((int) $run['id']),
                 'live_draft' => FeedMode::isLiveFeeds($run) ? $this->liveDraft->view($run) : null,
+                'live_audio' => FeedMode::isLiveFeeds($run) ? $this->liveAudio->view($run) : null,
             ], 'admin_layout'));
+        }
+        if (preg_match('#^/admin/runs/([0-9a-f-]{36})/live-audio/(sample|mix)(/advance)?$#', $path, $m) === 1) {
+            return $this->liveAudioRoute($request, $user, $data, $m[1], $m[2], ($m[3] ?? '') !== '');
+        }
+        if (preg_match('#^/admin/live-audio/(\d+)\.mp3$#', $path, $m) === 1 && ($method === 'GET' || $method === 'HEAD')) {
+            $file = $this->liveAudio->artifact((int) $m[1]);
+            if ($file === null) {
+                return Response::text('Not found', 'text/plain; charset=utf-8', 404);
+            }
+            return new Response(200, '', ['Content-Type' => 'audio/mpeg', 'Cache-Control' => 'private, no-cache', 'X-Robots-Tag' => 'noindex, nofollow'], (string) $file['path']);
         }
         if (preg_match('#^/admin/runs/([0-9a-f-]{36})/live-draft(/advance)?$#', $path, $m) === 1) {
             return $this->liveDraftRoute($request, $user, $data, $m[1], ($m[2] ?? '') !== '');
@@ -630,6 +644,46 @@ final class App
             'package' => $run ? $this->package->packageForRun((int) $run['id']) : null,
             'validation' => $run ? $this->validate->validationForRun((int) $run['id']) : null,
             'live_draft' => $live ? $this->liveDraft->view($run) : null,
+            'live_audio' => $live ? $this->liveAudio->view($run) : null,
+        ], 'admin_layout'));
+    }
+
+    /** @param array<string, mixed> $user @param array<string, mixed> $data */
+    private function liveAudioRoute(Request $request, array $user, array $data, string $id, string $kind, bool $advance): Response
+    {
+        $run = $this->runByPublicId($id);
+        if ($run === null || !FeedMode::isLiveFeeds($run)) {
+            return Response::html($this->view->render('error', $data + ['title' => 'Not available', 'message' => 'Live audio is only available on live-feed runs.'], 'admin_layout'), 404);
+        }
+        $back = $this->url('/admin/runs/' . $id . '#live-audio');
+        if ($advance) {
+            if ($request->method !== 'POST') {
+                return Response::redirect($back);
+            }
+            $progress = $this->liveAudio->advance($run, $kind);
+            return $request->wantsJson() ? Response::json($progress) : Response::redirect($back);
+        }
+        $error = null;
+        if ($request->method === 'POST') {
+            if (($request->post['confirm'] ?? '') !== '1') {
+                $error = 'Tick the box to confirm the spend.';
+            } else {
+                $token = is_string($request->post['plan'] ?? null) ? $request->post['plan'] : '';
+                $result = $this->liveAudio->confirm($run, $kind, (int) $user['id'], $token);
+                if ($result['ok']) {
+                    return Response::redirect($back);
+                }
+                $error = $result['error'];
+            }
+        } elseif ($request->method !== 'GET' && $request->method !== 'HEAD') {
+            return Response::redirect($back);
+        }
+        return Response::html($this->view->render('admin/live-audio-confirm', $data + [
+            'run' => $run,
+            'live_feeds' => true,
+            'quote' => $this->liveAudio->quote($run, $kind),
+            'error' => $error,
+            'mock' => (bool) ($this->liveAudio->view($run)['mock'] ?? false),
         ], 'admin_layout'));
     }
 

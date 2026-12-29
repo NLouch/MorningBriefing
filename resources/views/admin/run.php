@@ -2,6 +2,7 @@
 <h1>Run inspector</h1>
 <p><?= $e($run['public_id']) ?> · <?= $e($run['state']) ?></p>
 <?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?>
+<?php if ($live): ?><?php include __DIR__ . '/live-audio.php'; ?><?php endif; ?>
 <?php include __DIR__ . ($live ? '/live-feeds.php' : '/fixture-preview.php'); ?>
 <?php if ($live): ?><?php include __DIR__ . '/live-draft.php'; ?><?php endif; ?>
 <ol class="timeline">
@@ -21,6 +22,7 @@
                 <?php if (isset($progress['included'])): ?> · included <?= (int) $progress['included'] ?><?php endif; ?>
                 <?php if (isset($progress['researched'])): ?>research packets <?= (int) $progress['researched'] ?><?php endif; ?>
                 <?php if (isset($progress['segments'])): ?>script segments <?= (int) $progress['segments'] ?><?php endif; ?>
+                <?php if (isset($progress['live_clips'])): ?>review audio clips <?= (int) $progress['live_clips'] ?><?php endif; ?>
                 <?php if (isset($progress['clips'])): ?> · fixture clips <?= (int) $progress['clips'] ?><?php endif; ?>
                 <?php if (isset($progress['duration_ms']) && isset($progress['assembly_artifact_id'])): ?>fixture assembly <?= (int) $progress['duration_ms'] ?>ms<?php endif; ?>
                 <?php if (isset($progress['artwork_artifact_id'], $progress['width'], $progress['height'])): ?>fixture artwork <?= (int) $progress['width'] ?>×<?= (int) $progress['height'] ?><?php endif; ?>
@@ -78,7 +80,7 @@
 <?php
     $playable = array_values(array_filter($clips ?? [], static fn (array $clip): bool => !empty($clip['clip_artifact_id'])));
 ?>
-<?php if ($playable !== []): ?>
+<?php if (!$live && $playable !== []): ?>
     <h2>Fixture audio</h2>
     <p class="notice-admin">These clips are labelled fixture tones, not speech. They cannot become a published edition.</p>
     <?php foreach ($playable as $clip): ?>

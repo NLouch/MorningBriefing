@@ -315,6 +315,10 @@ final class IngestService
             'date_unverified' => $dates['date_unverified'],
             'fixture' => $fixture,
         ];
+        $excerpt = !$fixture && is_string($item['excerpt'] ?? null) && mb_strlen($item['excerpt']) > mb_strlen((string) ($item['summary'] ?? '')) ? $item['excerpt'] : null;
+        if ($excerpt !== null) {
+            $meta['excerpt'] = $excerpt;
+        }
         $ins = $this->db->pdo()->prepare(
             'INSERT IGNORE INTO articles (source_id, canonical_url, url_hash, original_url, title, publisher, author, language, published_at, retrieved_at, fingerprint, allowed_excerpt, metadata_json)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -329,6 +333,9 @@ final class IngestService
         ]);
         if ($ins->rowCount() > 0) {
             return 'saved';
+        }
+        if ($excerpt !== null) {
+            $this->db->pdo()->prepare("UPDATE articles SET metadata_json = JSON_SET(COALESCE(metadata_json, '{}'), '$.excerpt', ?) WHERE url_hash = ? AND JSON_EXTRACT(COALESCE(metadata_json, '{}'), '$.excerpt') IS NULL")->execute([$excerpt, $hash]);
         }
         if ($fixture && !$dates['date_unverified']) {
             $this->db->pdo()->prepare(

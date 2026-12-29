@@ -1,5 +1,7 @@
 # ADR 012: Live research and script drafts
 
+Parts of this decision are extended by [ADR 013](013-live-audio.md).
+
 ## Context
 
 Provider setup is in place on staging, which stays on `ADAPTER_MODE=fixture`. After a live-feed run finishes selection, the owner wants to spend money on OpenAI research and a two-presenter script for review. Hostinger has no cron here, the dashboard worker runs for about 20 seconds inside a web request, and reasoning models can take minutes.
