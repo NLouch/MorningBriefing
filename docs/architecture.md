@@ -20,8 +20,8 @@ On-host FFmpeg is not planned. CloudConvert is the primary assembler and Translo
 
 ## Editorial pipeline
 
-Enabled feeds are ingested before any wider search. Fixture mode reads labelled synthetic feeds and skips publisher hosts. Selection clusters articles, scores them with recorded components, and stores inspectable cards. Manual include, exclude and reorder cannot override a hard exclusion. Fixture research stores claims tied only to those supplied URLs. A fixture script repeats those stored claims and cites no others. Fixture synthesis stores a labelled tone for each script line. Fixture assembly joins those tones into one labelled file. Story `last_reported_at` advances only after publication.
+Enabled feeds are ingested before any wider search. Fixture mode reads labelled synthetic feeds and skips publisher hosts. Selection clusters articles, scores them with recorded components, and stores inspectable cards. Manual include, exclude and reorder cannot override a hard exclusion. Fixture research stores claims tied only to those supplied URLs. A fixture script repeats those stored claims and cites no others. Fixture synthesis stores a labelled tone for each script line. Fixture assembly joins those tones into one labelled file. Fixture artwork then draws a labelled test cover from the branding snapshot and the edition date. Story `last_reported_at` advances only after publication.
 
 ## Publication
 
-Automatic publication is disabled. This slice can ingest, select, research, script, synthesise and assemble fixture items. It does not create a finished episode.
+Automatic publication is disabled. This slice can ingest, select, research, script, synthesise, assemble and draw artwork for fixture items. It does not create a finished episode.

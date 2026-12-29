@@ -61,7 +61,7 @@ final class SynthesiseService
                 'clips' => $clips,
                 'created' => $made,
                 'fixture' => true,
-                'note' => 'Fixture tones were stored for the script lines. They are labelled test audio, not speech. Fixture assembly can follow. Artwork and publication stay blocked.',
+                'note' => 'Fixture tones were stored for the script lines. They are labelled test audio, not speech. Fixture assembly and fixture artwork can follow. Packaging and publication stay blocked.',
             ],
         ];
     }

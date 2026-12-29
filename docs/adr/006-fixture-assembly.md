@@ -9,7 +9,7 @@ Fixture synthesis stores a labelled tone for each script line. The next stage ne
 - In fixture mode, assembly joins the stored clips in script order, with the configured gap between lines.
 - The joined file stays in private storage and plays only for a signed-in newsroom user.
 - Live CloudConvert and Transloadit assembly stays blocked. No paid job is started in this slice.
-- After fixture assembly, the run stops at artwork. No episode is created.
+- After fixture assembly, fixture artwork can follow. No episode is created.
 
 ## Consequences
 

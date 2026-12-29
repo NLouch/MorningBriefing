@@ -64,4 +64,10 @@ final class FileStore
     {
         return 'artifacts/' . substr($sha256, 0, 2) . '/' . $sha256 . '.' . ltrim($ext, '.');
     }
+
+    /** Content-addressed path scoped to one kind, so identical bytes of another kind never share a row. */
+    public function kindArtifactRelative(string $kind, string $sha256, string $ext): string
+    {
+        return 'artifacts/' . substr($sha256, 0, 2) . '/' . $sha256 . '.' . $kind . '.' . ltrim($ext, '.');
+    }
 }

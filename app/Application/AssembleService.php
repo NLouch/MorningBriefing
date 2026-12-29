@@ -43,7 +43,7 @@ final class AssembleService
                     'assembly_artifact_id' => (int) $existing['id'],
                     'duration_ms' => (int) $existing['duration_ms'],
                     'fixture' => true,
-                    'note' => 'The stored fixture assembly was reused. It is labelled test audio, not a published programme.',
+                    'note' => 'The stored fixture assembly was reused. It is labelled test audio. Fixture artwork can follow. Packaging and publication stay blocked.',
                 ],
             ];
         }
@@ -105,7 +105,7 @@ final class AssembleService
                 'clips' => count($wavs),
                 'duration_ms' => FixtureJoin::durationMs($joined),
                 'fixture' => true,
-                'note' => 'The fixture clips were joined into one labelled file. This is test audio, not speech, and it cannot become a published edition.',
+                'note' => 'The fixture clips were joined into one labelled file. It is test audio, not speech. Fixture artwork can follow. Packaging and publication stay blocked.',
             ],
         ];
     }
@@ -190,10 +190,21 @@ final class AssembleService
     {
         $sha = hash('sha256', $bytes);
         $relative = $this->store->artifactRelative($sha, 'wav');
-        $this->store->writeAtomic($relative, $bytes);
-        $existing = $this->db->pdo()->prepare('SELECT id FROM artifacts WHERE relative_path = ?');
+        $existing = $this->db->pdo()->prepare('SELECT id, kind FROM artifacts WHERE relative_path = ?');
         $existing->execute([$relative]);
-        $id = $existing->fetchColumn();
+        $row = $existing->fetch();
+        if ($row !== false && $row['kind'] !== 'fixture_assembly') {
+            // A single clip can be byte-identical to its assembly. Keep the two artifacts apart.
+            $relative = $this->store->kindArtifactRelative('fixture_assembly', $sha, 'wav');
+            $existing = $this->db->pdo()->prepare('SELECT id, kind FROM artifacts WHERE relative_path = ?');
+            $existing->execute([$relative]);
+            $row = $existing->fetch();
+            if ($row !== false && $row['kind'] !== 'fixture_assembly') {
+                throw new \RuntimeException('Fixture assembly path is used by another artifact kind.');
+            }
+        }
+        $this->store->writeAtomic($relative, $bytes);
+        $id = $row !== false ? $row['id'] : false;
         if (!$id) {
             $this->db->pdo()->prepare(
                 'INSERT INTO artifacts (kind, relative_path, mime, byte_size, sha256, input_hash, duration_ms, meta_json, status, created_at)

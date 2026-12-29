@@ -263,6 +263,20 @@ else
   echo "Staging assembly pass finished."
 fi
 
+# One artwork pass for runs that previously stopped at blocked artwork.
+ARTWORK_STAMP="${PATH_private}/storage/worker-artwork.stamp"
+if remote "test -f $(printf '%q' "$ARTWORK_STAMP")"; then
+  echo "Staging artwork pass already completed. Skipping."
+else
+  echo "Requeueing blocked artwork and running the worker once."
+  if ! remote "cd $(printf '%q' "${PATH_private}") && $(printf '%q' "$PHP83") bin/requeue-artwork.php && $(printf '%q' "$PHP83") bin/worker.php --max-seconds=120"; then
+    echo "::error::Staging artwork pass failed."
+    exit 1
+  fi
+  remote "touch $(printf '%q' "$ARTWORK_STAMP")"
+  echo "Staging artwork pass finished."
+fi
+
 echo "Holding folder listing is not modified by this script."
 
 HOLDING_URL="https://niklouch.com/projects/MorningBriefing/"
