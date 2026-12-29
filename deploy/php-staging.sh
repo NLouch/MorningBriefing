@@ -277,6 +277,20 @@ else
   echo "Staging artwork pass finished."
 fi
 
+# One packaging pass for runs that previously stopped at blocked packaging.
+PACKAGE_STAMP="${PATH_private}/storage/worker-package.stamp"
+if remote "test -f $(printf '%q' "$PACKAGE_STAMP")"; then
+  echo "Staging packaging pass already completed. Skipping."
+else
+  echo "Requeueing blocked packaging and running the worker once."
+  if ! remote "cd $(printf '%q' "${PATH_private}") && $(printf '%q' "$PHP83") bin/requeue-package.php && $(printf '%q' "$PHP83") bin/worker.php --max-seconds=120"; then
+    echo "::error::Staging packaging pass failed."
+    exit 1
+  fi
+  remote "touch $(printf '%q' "$PACKAGE_STAMP")"
+  echo "Staging packaging pass finished."
+fi
+
 echo "Holding folder listing is not modified by this script."
 
 HOLDING_URL="https://niklouch.com/projects/MorningBriefing/"

@@ -22,6 +22,7 @@
                 <?php if (isset($progress['clips'])): ?> · fixture clips <?= (int) $progress['clips'] ?><?php endif; ?>
                 <?php if (isset($progress['duration_ms']) && isset($progress['assembly_artifact_id'])): ?>fixture assembly <?= (int) $progress['duration_ms'] ?>ms<?php endif; ?>
                 <?php if (isset($progress['artwork_artifact_id'], $progress['width'], $progress['height'])): ?>fixture artwork <?= (int) $progress['width'] ?>×<?= (int) $progress['height'] ?><?php endif; ?>
+                <?php if (isset($progress['package_artifact_id'])): ?>fixture package · <?= (int) ($progress['chapters'] ?? 0) ?> chapters · <?= (int) ($progress['transcript_lines'] ?? 0) ?> transcript lines<?php endif; ?>
             </p>
         <?php endif; ?>
     </li>

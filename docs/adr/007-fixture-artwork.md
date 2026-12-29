@@ -14,7 +14,7 @@ Fixture assembly joins the stored tones into one file. The next stage needs an i
 - Running the stage again reuses the stored cover.
 - The image is served only to a signed-in newsroom user from `/admin/artwork/<id>`, with private, no-store caching.
 - Live artwork stays blocked. No image-model or paid call is made in this slice.
-- After fixture artwork, the run stops at package. No episode is created.
+- After fixture artwork, fixture packaging can follow. No episode is created.
 
 ## Consequences
 

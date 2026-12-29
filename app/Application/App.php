@@ -38,6 +38,7 @@ final class App
     public SynthesiseService $synthesise;
     public AssembleService $assemble;
     public ArtworkService $artwork;
+    public PackageService $package;
 
     /** @param array<string, mixed> $config */
     public function __construct(public readonly array $config)
@@ -67,7 +68,8 @@ final class App
         $this->synthesise = new SynthesiseService($this->db, $this->adapters, $this->store);
         $this->assemble = new AssembleService($this->db, $this->adapters, $this->store, $this->settings, $this->synthesise);
         $this->artwork = new ArtworkService($this->db, $this->adapters, $this->store, $this->settings, $this->assemble);
-        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research, $this->script, $this->synthesise, $this->assemble, $this->artwork);
+        $this->package = new PackageService($this->db, $this->adapters, $this->store, $this->synthesise, $this->assemble, $this->artwork);
+        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research, $this->script, $this->synthesise, $this->assemble, $this->artwork, $this->package);
         $this->health = new HealthService($config, $this->db, $this->store, $this->adapters);
         $this->backup = new BackupService($this->db, $this->store, (string) $config['backup']['encryption_key']);
         $this->feed = new FeedService($this->db, (string) $config['url']);
@@ -212,6 +214,7 @@ final class App
                 'clips' => $this->synthesise->clipsForRun((int) $run['id']),
                 'assembly' => $this->assemble->assemblyForRun((int) $run['id']),
                 'artwork' => $this->artwork->artworkForRun((int) $run['id']),
+                'package' => $this->package->packageForRun((int) $run['id']),
             ], 'admin_layout'));
         }
         if ($path === '/admin/runs' && $request->method === 'POST') {
@@ -228,6 +231,9 @@ final class App
         }
         if (preg_match('#^/admin/artwork/(\d+)$#', $path, $m) && $method === 'GET') {
             return $this->fixtureArtwork((int) $m[1]);
+        }
+        if (preg_match('#^/admin/packages/(\d+)$#', $path, $m) && $method === 'GET') {
+            return $this->fixturePackage((int) $m[1]);
         }
         if ($path === '/admin/episodes' && $method === 'GET') {
             $episodes = $this->db->pdo()->query('SELECT * FROM episodes ORDER BY id DESC')->fetchAll();
@@ -559,6 +565,7 @@ final class App
             'clips' => $run ? $this->synthesise->clipsForRun((int) $run['id']) : [],
             'assembly' => $run ? $this->assemble->assemblyForRun((int) $run['id']) : null,
             'artwork' => $run ? $this->artwork->artworkForRun((int) $run['id']) : null,
+            'package' => $run ? $this->package->packageForRun((int) $run['id']) : null,
         ], 'admin_layout'));
     }
 
@@ -869,6 +876,19 @@ final class App
             'Cache-Control' => 'private, no-store',
             'X-Robots-Tag' => 'noindex, nofollow',
         ], (string) $artwork['path']);
+    }
+
+    private function fixturePackage(int $artifactId): Response
+    {
+        $artifact = $this->package->fixtureArtifact($artifactId);
+        if ($artifact === null) {
+            return Response::text('Not found', 'text/plain; charset=utf-8', 404);
+        }
+        return new Response(200, '', [
+            'Content-Type' => $artifact['mime'] . '; charset=utf-8',
+            'Cache-Control' => 'private, no-store',
+            'X-Robots-Tag' => 'noindex, nofollow',
+        ], (string) $artifact['path']);
     }
 
     private function url(string $path): string

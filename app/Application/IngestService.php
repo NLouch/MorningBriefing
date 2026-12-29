@@ -123,11 +123,16 @@ final class IngestService
             $this->reject($runId, (int) $source['id'], 'hard_exclusion', $scope, $hash, (string) $item['title']);
             return 'rejected';
         }
+        $now = $this->clock->nowUtc();
+        if ($this->adapters->useFixtures() && $now < $window['cutoff']) {
+            // Fixture feeds are dated from the cutoff, so an early run is judged as if the cutoff had arrived.
+            $now = $window['cutoff'];
+        }
         $dates = $this->window->classify(
             isset($item['published_at']) ? (is_string($item['published_at']) ? $item['published_at'] : null) : null,
             $window['start'],
             $window['cutoff'],
-            $this->clock->nowUtc(),
+            $now,
         );
         if (!$dates['accepted']) {
             $this->reject($runId, (int) $source['id'], (string) $dates['reason'], null, $hash, (string) $item['title']);

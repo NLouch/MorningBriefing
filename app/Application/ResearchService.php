@@ -57,7 +57,7 @@ final class ResearchService
                 'fixture' => true,
                 'note' => $written === 0
                     ? 'No included stories were available to research. Script and publication stay blocked.'
-                    : 'Fixture research packets are stored from the supplied source text only. They are synthetic test material, not news. A fixture script, fixture audio and fixture artwork can follow. Packaging and publication stay blocked.',
+                    : 'Fixture research packets are stored from the supplied source text only. They are synthetic test material, not news. Fixture script, audio, artwork and packaging can follow. Validation and publication stay blocked.',
             ],
         ];
     }

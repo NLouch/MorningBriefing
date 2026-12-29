@@ -43,7 +43,7 @@ final class ArtworkService
                 (int) $existing['id'],
                 (int) $existing['width'],
                 (int) $existing['height'],
-                'The stored fixture cover was reused. It is labelled test material. Packaging and publication stay blocked.',
+                'The stored fixture cover was reused. It is labelled test material. Fixture packaging can follow. Validation and publication stay blocked.',
             );
         }
 
@@ -94,7 +94,7 @@ final class ArtworkService
             ];
         }
 
-        return $this->succeeded($artifactId, FixtureCover::SIZE, FixtureCover::SIZE, 'A labelled fixture cover was drawn from the branding settings and the edition date. It is test material. Packaging and publication stay blocked.');
+        return $this->succeeded($artifactId, FixtureCover::SIZE, FixtureCover::SIZE, 'A labelled fixture cover was drawn from the branding settings and the edition date. Fixture packaging can follow. Validation and publication stay blocked.');
     }
 
     public function requeueBlocked(): int
