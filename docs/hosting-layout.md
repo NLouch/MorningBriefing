@@ -15,7 +15,7 @@ domains/niklouch.com/public_html/projects/MorningBriefing-staging/
   index.php assets/ .htaccess app-root.php
 ```
 
-`app-root.php` is generated on the server, points at the private folder, and is denied over HTTP. `config/local.php` and `config/env` are never overwritten by deploy.
+`app-root.php` is generated on the server, points at the private folder, and is denied over HTTP. `config/local.php`, `config/env` and `config/credentials.key` are never overwritten by deploy. The staging setup creates `config/credentials.key` once when no credential key is configured.
 
 The staging folder requests PHP 8.3 with Hostinger's `application/x-lsphp83` handler. That does not change the plan-wide PHP version used by the rest of niklouch.com.
 

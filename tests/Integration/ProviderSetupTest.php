@@ -12,6 +12,7 @@ use MorningBrief\Domain\Security\SsrfGuard;
 use MorningBrief\Http\Request;
 use MorningBrief\Http\Response;
 use MorningBrief\Infrastructure\Clock;
+use MorningBrief\Infrastructure\CredentialKey;
 use MorningBrief\Infrastructure\CredentialStore;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -144,7 +145,7 @@ final class ProviderSetupTest extends TestCase
 
     public function testStoreNeedsItsOwnKeyAndConfigKeysWin(): void
     {
-        $none = $this->boot(['credentials' => ['encryption_key' => '']]);
+        $none = $this->boot(['credentials' => ['encryption_key' => '', 'key_file' => sys_get_temp_dir() . '/mb-missing-' . bin2hex(random_bytes(6))]]);
         $this->assertFalse($none->setup->store()->available());
         $this->assertStringContainsString('Saving credentials here is off.', $this->page('credentials', $none));
         $same = $this->boot(['credentials' => ['encryption_key' => (string) $this->app->config['key']]]);
@@ -164,6 +165,91 @@ final class ProviderSetupTest extends TestCase
         $this->assertStringNotContainsString('from-config-value', $body);
         $this->expectException(\InvalidArgumentException::class);
         $configured->setup->saveCredential('openai', self::DUMMY);
+    }
+
+    public function testGeneratedKeyFileIsCreatedOnceAndReused(): void
+    {
+        $dir = sys_get_temp_dir() . '/mb-key-' . bin2hex(random_bytes(6));
+        mkdir($dir, 0700);
+        $file = $dir . '/credentials.key';
+        $overrides = ['credentials' => ['encryption_key' => '', 'key_file' => $file]];
+        try {
+            $before = $this->boot($overrides);
+            $this->assertFalse($before->setup->store()->available());
+            $this->assertFileDoesNotExist($file);
+
+            $configured = array_replace_recursive($this->app->config, ['credentials' => ['key_file' => $file]]);
+            $this->assertSame('configured', CredentialKey::ensure($this->app->db, $configured));
+            $this->assertFileDoesNotExist($file);
+
+            $weak = array_replace_recursive($configured, ['credentials' => ['encryption_key' => 'too-short']]);
+            $this->assertSame('unusable', CredentialKey::ensure($this->app->db, $weak));
+            $this->assertFileDoesNotExist($file);
+            $legacy = array_replace_recursive($configured, ['credentials' => ['encryption_key' => 'GENERATE_A_SEPARATE_CREDENTIAL_KEY']]);
+            $this->assertSame('', CredentialKey::configured($legacy));
+
+            $this->assertSame('created', CredentialKey::ensure($this->app->db, $legacy));
+            $value = trim((string) file_get_contents($file));
+            $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $value);
+            $this->assertSame('0600', substr(sprintf('%o', fileperms($file)), -4));
+            $this->assertNotSame($this->app->config['key'], $value);
+            $this->assertSame('existing', CredentialKey::ensure($this->app->db, $before->config));
+            $this->assertSame($value, trim((string) file_get_contents($file)));
+            $this->assertStringNotContainsString($value, CredentialKey::describe('created'));
+            $this->assertSame(['credentials.key'], array_values(array_diff(scandir($dir), ['.', '..'])));
+
+            $first = $this->boot($overrides);
+            $response = $this->call('POST', '/admin/setup', ['action' => 'save_credential', 'step' => 'credentials', 'name' => 'openai', 'credential' => self::DUMMY], [], $first);
+            $this->assertSame(303, $response->status);
+            $second = $this->boot($overrides);
+            $this->assertSame(self::DUMMY, $second->setup->credential('openai'));
+            $body = $this->page('credentials', $second);
+            $this->assertStringContainsString('config/credentials.key', $body);
+            $this->assertStringNotContainsString($value, $body);
+            $this->assertStringNotContainsString('config/local.php', $body);
+
+            $manifest = $second->backup->create();
+            $blob = (string) base64_decode((string) file_get_contents($second->store->resolve($manifest['file'])));
+            $plain = (string) sodium_crypto_secretbox_open(substr($blob, 24), substr($blob, 0, 24), hash('sha256', (string) $second->config['backup']['encryption_key'], true));
+            $this->assertStringNotContainsString($value, $plain);
+            $this->assertStringNotContainsString($value, (string) json_encode($this->pdo->query('SELECT redacted_details_json FROM audit_events')->fetchAll()));
+
+            unlink($file);
+            try {
+                CredentialKey::ensure($this->app->db, $before->config);
+                $this->fail('A missing key for saved credentials must fail.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('is missing', $e->getMessage());
+            }
+            $this->assertFileDoesNotExist($file);
+            $this->assertStringContainsString('is missing', $this->page('credentials', $this->boot($overrides)));
+
+            file_put_contents($file, 'broken');
+            try {
+                CredentialKey::ensure($this->app->db, $before->config);
+                $this->fail('An invalid key file must fail.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('invalid', $e->getMessage());
+            }
+            $this->assertSame('broken', file_get_contents($file));
+        } finally {
+            foreach (glob($dir . '/{,.}*', GLOB_BRACE) ?: [] as $f) {
+                if (is_file($f)) {
+                    unlink($f);
+                }
+            }
+            rmdir($dir);
+        }
+    }
+
+    public function testDeployKeepsTheGeneratedKeyFilePrivate(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $deploy = (string) file_get_contents($root . '/deploy/php-staging.sh');
+        $this->assertStringContainsString("--exclude '" . CredentialKey::RELATIVE_PATH . "'", $deploy);
+        $this->assertSame(1, substr_count($deploy, '--delete'));
+        $this->assertStringContainsString(CredentialKey::RELATIVE_PATH, (string) file_get_contents($root . '/.gitignore'));
+        $this->assertStringContainsString('CredentialKey::ensure', (string) file_get_contents($root . '/bin/staging-setup.php'));
     }
 
     public function testModelsAndVoicesAreConfigurable(): void
