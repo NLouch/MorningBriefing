@@ -46,3 +46,17 @@ jobs:
           DB_USER: mb
           DB_PASSWORD: mb_test_only
         run: vendor/bin/phpunit --configuration phpunit.xml
+      - name: Run tests without sodium
+        env:
+          APP_ENV: test
+          APP_MODE: test
+          APP_KEY: test-app-key-not-for-production-use-32b
+          BACKUP_ENCRYPTION_KEY: test-backup-key-not-for-production
+          ADAPTER_MODE: fixture
+          DB_DSN: mysql:host=127.0.0.1;dbname=morning_brief_test;charset=utf8mb4
+          DB_USER: mb
+          DB_PASSWORD: mb_test_only
+        run: |
+          sodium="$(php -r 'echo implode(",", array_filter(get_defined_functions()["internal"], static fn ($f) => str_starts_with($f, "sodium_")));')"
+          test -n "$sodium"
+          php -d "disable_functions=$sodium" vendor/bin/phpunit --configuration phpunit.xml

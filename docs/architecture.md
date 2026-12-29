@@ -16,7 +16,7 @@ Live adapters exist for RSS/Atom, Brave Search, OpenAI research/script/image, El
 
 ## Provider setup and budget gate
 
-`SetupService` holds provider models, SMTP and CloudConvert options, presenter voices, prices and limits. `CredentialStore` encrypts credentials saved in the newsroom with a separate server key from configuration or the private `config/credentials.key` file. `PaidCallGate` is the one check a paid call must pass. The pipeline does not use these yet, so no paid stage runs.
+`SetupService` holds provider models, SMTP and CloudConvert options, presenter voices, prices and limits. `CredentialStore` encrypts credentials saved in the newsroom using AES-256-GCM and a separate server key from configuration when usable or from the private `config/credentials.key` file. `PaidCallGate` is the one check a paid call must pass. The pipeline does not use these yet, so no paid stage runs.
 
 ## Audio
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MorningBrief\Application;
 
 use MorningBrief\Infrastructure\Adapters\AdapterFactory;
+use MorningBrief\Infrastructure\Cipher;
 use MorningBrief\Infrastructure\Database;
 use MorningBrief\Infrastructure\FileStore;
 
@@ -27,9 +28,15 @@ final class HealthService
             'ok' => version_compare(PHP_VERSION, '8.3.0', '>='),
             'detail' => PHP_VERSION,
         ];
+        $cipher = new Cipher();
         $checks['extensions'] = [
-            'ok' => extension_loaded('pdo_mysql') && extension_loaded('sodium') && (extension_loaded('gd') || extension_loaded('imagick')),
-            'detail' => 'pdo_mysql, sodium, gd/imagick',
+            'ok' => extension_loaded('pdo_mysql') && $cipher->available() && (extension_loaded('gd') || extension_loaded('imagick')),
+            'detail' => 'pdo_mysql, openssl or sodium, gd/imagick',
+        ];
+        $runtime = PHP_SAPI === 'cli' ? 'CLI' : 'web';
+        $checks['encryption'] = [
+            'ok' => $cipher->available(),
+            'detail' => $runtime . ' PHP ' . PHP_VERSION . ' (' . PHP_SAPI . ') · ' . str_replace(', ', ' · ', $cipher->describe()),
         ];
         try {
             $this->db->pdo()->query('SELECT 1');

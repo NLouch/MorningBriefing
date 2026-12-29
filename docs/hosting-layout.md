@@ -15,7 +15,7 @@ domains/niklouch.com/public_html/projects/MorningBriefing-staging/
   index.php assets/ .htaccess app-root.php
 ```
 
-`app-root.php` is generated on the server, points at the private folder, and is denied over HTTP. `config/local.php`, `config/env` and `config/credentials.key` are never overwritten by deploy. The staging setup creates `config/credentials.key` once when no credential key is configured.
+`app-root.php` is generated on the server, points at the private folder, and is denied over HTTP. `config/local.php`, `config/env` and `config/credentials.key` are never overwritten by deploy. The staging setup creates `config/credentials.key` once when no usable credential key is configured. The deploy log explains an ignored value and shows a warning if credential storage stays off. The log also lists whether CLI PHP has openssl and sodium. The Health page shows the same for the web PHP build, which may differ. AES-256-GCM needs only OpenSSL.
 
 The staging folder requests PHP 8.3 with Hostinger's `application/x-lsphp83` handler. That does not change the plan-wide PHP version used by the rest of niklouch.com.
 

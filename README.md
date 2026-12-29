@@ -32,7 +32,7 @@ To try real news without turning on paid providers, add an RSS or Atom feed on t
 
 ## Provider setup
 
-Open **Provider setup** in the newsroom to prepare credentials, model IDs, two presenter voices, spending limits and prices. Credentials saved in the newsroom are encrypted with a key that `php bin/migrate.php` creates once in `config/credentials.key`. Keep a safe copy of that file. A key set in `credentials.encryption_key` or `CREDENTIAL_ENCRYPTION_KEY` is used instead. Provider keys can also stay in server configuration, which takes precedence. This setup does not enable any paid stage. See `docs/adr/011-provider-setup.md`.
+Open **Provider setup** in the newsroom to prepare credentials, model IDs, two presenter voices, spending limits and prices. Credentials saved in the newsroom are encrypted with a key that `php bin/migrate.php` creates once in `config/credentials.key`. Keep a safe copy of that file. A usable key set in `credentials.encryption_key` or `CREDENTIAL_ENCRYPTION_KEY` is used instead. A too-short, reused or placeholder value is ignored, and the key file is used. Provider keys can also stay in server configuration, which takes precedence. This setup does not enable any paid stage. See `docs/adr/011-provider-setup.md`.
 
 ## Tests
 

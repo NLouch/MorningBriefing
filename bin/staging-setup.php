@@ -70,8 +70,11 @@ try {
 
 echo $ran === [] ? "No pending migrations.\n" : ('Applied: ' . implode(', ', $ran) . "\n");
 
+echo 'CLI PHP ', PHP_VERSION, ': ', (new MorningBrief\Infrastructure\Cipher())->describe(), ".\n";
 try {
-    echo MorningBrief\Infrastructure\CredentialKey::describe(MorningBrief\Infrastructure\CredentialKey::ensureFromFiles($db, $root)), "\n";
+    foreach (MorningBrief\Infrastructure\CredentialKey::ensureFromFiles($db, $root) as $line) {
+        echo ($line['level'] === 'warning' ? '::warning::' : ''), $line['message'], "\n";
+    }
 } catch (MorningBrief\Infrastructure\CredentialKeyException $e) {
     fwrite(STDERR, $e->reason . "\n");
     exit(1);
