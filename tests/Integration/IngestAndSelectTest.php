@@ -67,16 +67,17 @@ final class IngestAndSelectTest extends TestCase
         $run->execute([$created['public_id']]);
         $row = $run->fetch();
         $this->assertNotSame('published', $row['state']);
-        $this->assertSame('validate', $row['current_stage']);
+        $this->assertSame('publish', $row['current_stage']);
         $this->assertSame('failed', $row['state']);
         $stages = $this->app->db->pdo()->query('SELECT stage_key, state FROM stage_runs WHERE run_id = ' . (int) $row['id'])->fetchAll(\PDO::FETCH_KEY_PAIR);
         $this->assertSame('succeeded', $stages['artwork']);
         $this->assertSame('succeeded', $stages['package']);
-        $this->assertSame('blocked', $stages['validate']);
-        $this->assertArrayNotHasKey('publish', $stages);
+        $this->assertSame('succeeded', $stages['validate']);
+        $this->assertSame('blocked', $stages['publish']);
+        $this->assertArrayNotHasKey('notify', $stages);
         $blocked = $this->app->db->pdo()->query('SELECT error_code, error_summary FROM runs WHERE id = ' . (int) $row['id'])->fetch();
-        $this->assertSame('blocked_validate', $blocked['error_code']);
-        $this->assertStringStartsWith('Validation is not available in this slice.', $blocked['error_summary']);
+        $this->assertSame('fixture_not_publishable', $blocked['error_code']);
+        $this->assertStringContainsString('fixture material is never published', $blocked['error_summary']);
         $this->assertSame(0, (int) $this->app->db->pdo()->query('SELECT COUNT(*) FROM episodes')->fetchColumn());
         $artwork = $this->app->artwork->artworkForRun((int) $row['id']);
         $this->assertNotNull($artwork);
@@ -146,6 +147,10 @@ final class IngestAndSelectTest extends TestCase
             $this->assertStringContainsString('<summary>Transcript (', $body);
             $this->assertStringContainsString('/admin/packages/', $body);
             $this->assertStringNotContainsString('Packaging and publication stay blocked', $body);
+            $this->assertStringNotContainsString('Validation and publication stay blocked', $body);
+            $this->assertStringContainsString('Fixture validation', $body);
+            $this->assertStringContainsString('All 11 test checks passed.', $body);
+            $this->assertStringContainsString('does not make this package publishable', $body);
         }
         $this->assertStringNotContainsString('Artwork and publication stay blocked', $inspector->body);
         $this->assertStringNotContainsString('Audio and publication stay blocked', $inspector->body);
@@ -300,7 +305,7 @@ final class IngestAndSelectTest extends TestCase
         $pdo->prepare("UPDATE artifacts SET kind = 'other_image', relative_path = ? WHERE id = ?")
             ->execute([$this->app->store->artifactRelative($sha, 'png'), $originalId]);
 
-        $pdo->exec("DELETE FROM stage_runs WHERE run_id = {$runId} AND stage_key = 'package'");
+        $pdo->exec("DELETE FROM stage_runs WHERE run_id = {$runId} AND stage_key IN ('package', 'validate', 'publish')");
         $pdo->exec("UPDATE stage_runs SET state = 'pending' WHERE run_id = {$runId} AND stage_key = 'artwork'");
         $pdo->exec("UPDATE runs SET state = 'queued', error_code = NULL, current_stage = 'artwork' WHERE id = {$runId}");
 
@@ -319,7 +324,7 @@ final class IngestAndSelectTest extends TestCase
         $this->assertSame(1, $this->app->artwork->requeueBlocked());
         $this->assertSame(0, $this->app->artwork->requeueBlocked());
         $this->app->worker->run(5);
-        $this->assertSame('validate', $pdo->query('SELECT current_stage FROM runs WHERE id = ' . $runId)->fetchColumn());
+        $this->assertSame('publish', $pdo->query('SELECT current_stage FROM runs WHERE id = ' . $runId)->fetchColumn());
 
         $fresh = $this->app->artwork->artworkForRun($runId);
         $this->assertNotNull($fresh);
@@ -432,7 +437,7 @@ final class IngestAndSelectTest extends TestCase
         $this->assertSame('package_missing_clip', $this->app->package->package($unit)['error']);
         $pdo->exec('UPDATE segments SET clip_artifact_id = ' . (int) $segment['clip_artifact_id'] . ' WHERE id = ' . (int) $segment['id']);
 
-        $pdo->exec("DELETE FROM stage_runs WHERE run_id = {$runId} AND stage_key = 'validate'");
+        $pdo->exec("DELETE FROM stage_runs WHERE run_id = {$runId} AND stage_key IN ('validate', 'publish')");
         $pdo->exec("UPDATE stage_runs SET state = 'pending' WHERE run_id = {$runId} AND stage_key = 'package'");
         $pdo->exec("UPDATE runs SET state = 'queued', error_code = NULL, current_stage = 'package' WHERE id = {$runId}");
         $live = mb_boot(['mode' => 'production', 'adapter_mode' => 'live']);
@@ -444,10 +449,75 @@ final class IngestAndSelectTest extends TestCase
         $this->assertSame(1, $this->app->package->requeueBlocked());
         $this->assertSame(0, $this->app->package->requeueBlocked());
         $this->app->worker->run(5);
-        $this->assertSame('blocked_validate', $pdo->query('SELECT error_code FROM runs WHERE id = ' . $runId)->fetchColumn());
+        $this->assertSame('fixture_not_publishable', $pdo->query('SELECT error_code FROM runs WHERE id = ' . $runId)->fetchColumn());
         $this->assertSame((int) $package['id'], (int) $this->app->package->packageForRun($runId)['id']);
         $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM episodes')->fetchColumn());
         $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM chapters')->fetchColumn());
+    }
+
+    public function testFixtureValidationReportsFailuresAndAFixtureRunIsNeverPublished(): void
+    {
+        $pdo = $this->app->db->pdo();
+        $find = "SELECT owner_id FROM artifact_refs WHERE owner_type = 'run' AND role = 'fixture_validation' ORDER BY owner_id LIMIT 1";
+        $runId = (int) $pdo->query($find)->fetchColumn();
+        if ($runId === 0) {
+            $this->testFixtureIngestSelectsStoriesAndDoesNotPublish();
+            $runId = (int) $pdo->query($find)->fetchColumn();
+        }
+        $unit = ['run_id' => $runId];
+        $first = $this->app->validate->validate($unit);
+        $this->assertSame('succeeded', $first['state']);
+        $second = $this->app->validate->validate($unit);
+        $this->assertSame($first['progress']['validation_artifact_id'], $second['progress']['validation_artifact_id']);
+        $refs = static fn (): int => (int) $pdo->query("SELECT COUNT(*) FROM artifact_refs WHERE owner_id = {$runId} AND role = 'fixture_validation'")->fetchColumn();
+        $this->assertSame(1, $refs());
+        $report = $this->app->validate->validationForRun($runId);
+        $this->assertTrue($report['fixture']);
+        $this->assertFalse($report['publishable']);
+        $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM validation_checks')->fetchColumn());
+
+        $requeue = static function (string $stage) use ($pdo, $runId): void {
+            $pdo->prepare('DELETE FROM stage_runs WHERE run_id = ? AND id > (SELECT id FROM (SELECT id FROM stage_runs WHERE run_id = ? AND stage_key = ?) s)')->execute([$runId, $runId, $stage]);
+            $pdo->prepare("UPDATE stage_runs SET state = 'pending' WHERE run_id = ? AND stage_key = ?")->execute([$runId, $stage]);
+            $pdo->prepare("UPDATE runs SET state = 'queued', error_code = NULL, current_stage = ? WHERE id = ?")->execute([$stage, $runId]);
+        };
+        $error = static fn (): string => (string) $pdo->query('SELECT error_code FROM runs WHERE id = ' . $runId)->fetchColumn();
+
+        $segment = $pdo->query('SELECT s.id, s.display_text FROM segments s JOIN scripts sc ON sc.id = s.script_id WHERE sc.run_id = ' . $runId . ' ORDER BY s.position LIMIT 1')->fetch();
+        $edit = $pdo->prepare('UPDATE segments SET display_text = ? WHERE id = ?');
+        $edit->execute(['A changed line.', $segment['id']]);
+        $requeue('validate');
+        $this->app->worker->run(5);
+        $this->assertSame('validate_transcript_script', $error());
+        $this->assertFalse($this->app->validate->validationForRun($runId)['passed']);
+        $this->assertSame(1, $refs());
+        $publicId = (string) $pdo->query('SELECT public_id FROM runs WHERE id = ' . $runId)->fetchColumn();
+        $page = $this->app->handle($this->request('GET', '/admin/runs/' . $publicId, [], ['mb_session' => $this->app->auth->issueSession(1), 'mb_csrf' => $this->csrfCookie]));
+        $this->assertStringContainsString('1 of 11 test checks failed.', $page->body);
+        $this->assertStringContainsString('Transcript matches the stored script · Line 1 differs from the stored script.', $page->body);
+        $edit->execute([$segment['display_text'], $segment['id']]);
+
+        $live = mb_boot(['mode' => 'production', 'adapter_mode' => 'live']);
+        $requeue('validate');
+        $live->worker->run(5);
+        $this->assertSame('validate_unverified', $error());
+        $pdo->exec("UPDATE runs SET error_code = 'blocked_validate' WHERE id = {$runId}");
+        $this->assertSame(1, $this->app->validate->requeueBlocked());
+        $this->assertSame(0, $this->app->validate->requeueBlocked());
+        $this->app->worker->run(5);
+        $this->assertSame('fixture_not_publishable', $error());
+        $this->assertTrue($this->app->validate->validationForRun($runId)['passed']);
+
+        // The guard holds even when a worker in live mode picks up a fixture run.
+        $requeue('publish');
+        $live->worker->run(5);
+        $this->assertSame('fixture_not_publishable', $error());
+        $this->assertSame('blocked', $live->publish->publish($unit)['state']);
+        $this->assertSame('blocked_publish', $live->publish->publish(['run_id' => 0])['error']);
+        $this->assertSame('fixture_not_publishable', $this->app->publish->publish(['run_id' => 0])['error']);
+        $this->assertSame(0, (int) $pdo->query("SELECT COUNT(*) FROM stage_runs WHERE stage_key = 'notify'")->fetchColumn());
+        $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM episodes')->fetchColumn());
+        $this->assertStringNotContainsString('Fixture briefing', $this->app->feed->rss('unused'));
     }
 
     public function testFixtureRunBeforeTheCutoffKeepsItsFixtureStories(): void

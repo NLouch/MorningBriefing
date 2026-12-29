@@ -39,6 +39,8 @@ final class App
     public AssembleService $assemble;
     public ArtworkService $artwork;
     public PackageService $package;
+    public ValidateService $validate;
+    public PublishService $publish;
 
     /** @param array<string, mixed> $config */
     public function __construct(public readonly array $config)
@@ -69,7 +71,9 @@ final class App
         $this->assemble = new AssembleService($this->db, $this->adapters, $this->store, $this->settings, $this->synthesise);
         $this->artwork = new ArtworkService($this->db, $this->adapters, $this->store, $this->settings, $this->assemble);
         $this->package = new PackageService($this->db, $this->adapters, $this->store, $this->synthesise, $this->assemble, $this->artwork);
-        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research, $this->script, $this->synthesise, $this->assemble, $this->artwork, $this->package);
+        $this->validate = new ValidateService($this->db, $this->adapters, $this->store);
+        $this->publish = new PublishService($this->db, $this->adapters);
+        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research, $this->script, $this->synthesise, $this->assemble, $this->artwork, $this->package, $this->validate, $this->publish);
         $this->health = new HealthService($config, $this->db, $this->store, $this->adapters);
         $this->backup = new BackupService($this->db, $this->store, (string) $config['backup']['encryption_key']);
         $this->feed = new FeedService($this->db, (string) $config['url']);
@@ -215,6 +219,7 @@ final class App
                 'assembly' => $this->assemble->assemblyForRun((int) $run['id']),
                 'artwork' => $this->artwork->artworkForRun((int) $run['id']),
                 'package' => $this->package->packageForRun((int) $run['id']),
+                'validation' => $this->validate->validationForRun((int) $run['id']),
             ], 'admin_layout'));
         }
         if ($path === '/admin/runs' && $request->method === 'POST') {
@@ -566,6 +571,7 @@ final class App
             'assembly' => $run ? $this->assemble->assemblyForRun((int) $run['id']) : null,
             'artwork' => $run ? $this->artwork->artworkForRun((int) $run['id']) : null,
             'package' => $run ? $this->package->packageForRun((int) $run['id']) : null,
+            'validation' => $run ? $this->validate->validationForRun((int) $run['id']) : null,
         ], 'admin_layout'));
     }
 

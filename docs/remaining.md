@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This slice gathers fixture audio, a cover, a transcript and chapter timings into one labelled test package. Validation and publication stay blocked.
+This slice runs test checks on the fixture package. Fixture material is never published.
 
 Still required before release:
 

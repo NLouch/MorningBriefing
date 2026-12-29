@@ -1,6 +1,7 @@
-<?php if (!empty($assembly['id']) || !empty($artwork['id'])): ?>
+<?php if (!empty($assembly['id']) || !empty($artwork['id']) || !empty($validation['checks'])): ?>
     <section class="fixture-preview" aria-label="Fixture preview">
         <p class="notice-admin">This is labelled fixture material, made for testing. It cannot become a published edition.</p>
+        <?php if (!empty($assembly['id']) || !empty($artwork['id'])): ?>
         <div class="fixture-preview-body<?= !empty($artwork['id']) ? ' has-artwork' : '' ?>">
             <?php if (!empty($artwork['id'])): ?>
                 <figure class="fixture-artwork">
@@ -16,6 +17,7 @@
                 </div>
             <?php endif; ?>
         </div>
+        <?php endif; ?>
         <?php if (!empty($package['manifest'])): ?>
             <?php
                 $manifest = $package['manifest'];
@@ -50,6 +52,42 @@
                             </li>
                         <?php endforeach; ?>
                     </ol>
+                </details>
+            </div>
+        <?php endif; ?>
+        <?php if (!empty($validation['checks'])): ?>
+            <?php
+                $validationChecks = $validation['checks'];
+                $failedChecks = array_values(array_filter($validationChecks, static fn (array $check): bool => empty($check['passed'])));
+                $checkTotal = count($validationChecks);
+            ?>
+            <div class="fixture-validation">
+                <h2>Fixture validation</h2>
+                <p class="fixture-check-summary <?= $failedChecks === [] ? 'is-pass' : 'is-fail' ?>">
+                    <?php if ($failedChecks === []): ?>
+                        All <?= $checkTotal ?> test checks passed.
+                    <?php else: ?>
+                        <?= count($failedChecks) ?> of <?= $checkTotal ?> test checks failed.
+                    <?php endif; ?>
+                </p>
+                <p class="muted-admin"><?= $e((string) ($validation['note'] ?? 'Test checks on fixture material only. Passing them does not make this package publishable.')) ?></p>
+                <?php if ($failedChecks !== []): ?>
+                    <ul class="fixture-checks">
+                        <?php foreach ($failedChecks as $check): ?>
+                            <li class="is-fail"><strong>Failed</strong> <span><?= $e($check['label']) ?> · <?= $e($check['detail']) ?></span></li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+                <details class="fixture-details">
+                    <summary>All checks (<?= $checkTotal ?>)</summary>
+                    <ul class="fixture-lines fixture-checks">
+                        <?php foreach ($validationChecks as $check): ?>
+                            <li class="<?= empty($check['passed']) ? 'is-fail' : 'is-pass' ?>">
+                                <strong><?= empty($check['passed']) ? 'Failed' : 'Passed' ?></strong>
+                                <span><?= $e($check['label']) ?> <span class="muted-admin">· <?= $e($check['detail']) ?></span></span>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
                 </details>
             </div>
         <?php endif; ?>

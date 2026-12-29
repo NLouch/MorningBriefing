@@ -14,7 +14,7 @@ A fixture run has one joined audio file and one labelled cover. The specificatio
 - Running the stage again reuses the stored bundle. A missing or altered input fails the stage with a named error.
 - The manifest and transcript are served only to a signed-in newsroom user from `/admin/packages/<id>`, with private, no-store caching.
 - Live packaging stays blocked. No paid call is made in this slice.
-- After fixture packaging, the run stops at validate with its own blocked message. No episode is created.
+- After fixture packaging, fixture validation can follow. No episode is created.
 
 ## Consequences
 

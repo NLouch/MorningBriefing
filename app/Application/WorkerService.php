@@ -28,6 +28,8 @@ final class WorkerService
         private readonly AssembleService $assemble,
         private readonly ArtworkService $artwork,
         private readonly PackageService $package,
+        private readonly ValidateService $validate,
+        private readonly PublishService $publish,
         private readonly string $owner = 'worker',
     ) {
     }
@@ -104,6 +106,8 @@ final class WorkerService
                 'assemble' => $this->assembleStage($unit),
                 'artwork' => $this->artworkStage($unit),
                 'package' => $this->packageStage($unit),
+                'validate' => $this->stopOnFailure($unit, 'validate', $this->validate->validate($unit), 'Validation stopped.'),
+                'publish' => $this->stopOnFailure($unit, 'publish', $this->publish->publish($unit), 'Publication stopped.'),
                 default => $this->blockedPaidOrUnverified($unit),
             };
             $this->finish($unit, $result['state'], $result['error'] ?? null, $result['progress'] ?? []);
@@ -224,6 +228,27 @@ final class WorkerService
         return $result;
     }
 
+    /**
+     * @param array<string, mixed> $unit
+     * @param array{state:string,progress?:array<string,mixed>,error?:string} $result
+     * @return array{state:string,progress?:array<string,mixed>,error?:string}
+     */
+    private function stopOnFailure(array $unit, string $stage, array $result, string $fallback): array
+    {
+        if (in_array($result['state'], ['blocked', 'failed'], true)) {
+            $this->db->pdo()->prepare('UPDATE runs SET state = ?, current_stage = ?, error_code = ?, error_summary = ?, heartbeat_at = ? WHERE id = ?')
+                ->execute([
+                    RunState::FAILED,
+                    $stage,
+                    $result['error'] ?? 'blocked_' . $stage,
+                    $result['progress']['note'] ?? $fallback,
+                    $this->db->now(),
+                    $unit['run_id'],
+                ]);
+        }
+        return $result;
+    }
+
     /** @param array<string, mixed> $unit @return array{state:string,progress?:array<string,mixed>,error?:string} */
     private function blockedPaidOrUnverified(array $unit): array
     {
@@ -234,11 +259,12 @@ final class WorkerService
             'assemble' => 'Audio assembly is unverified. CloudConvert/Transloadit have not run a live job.',
             'artwork' => 'Artwork generation waits for an image model and credentials. A branded fallback is not published as a finished edition.',
             'package' => 'Packaging waits for validated audio, artwork and transcript artifacts.',
-            'validate' => 'Validation is not available in this slice. No audio, image, feed or chapter checks were run, and nothing was published.',
-            'publish' => 'Automatic publication stays disabled. A faux finished edition is not created.',
             'notify' => 'Notifications wait for SMTP setup. Publication is independent of mail.',
             default => 'Stage is not available in this slice.',
         };
+        if ($stage === 'notify' && $this->publish->isFixtureRun((int) $unit['run_id'])) {
+            $reason = 'No notification is sent for fixture material.';
+        }
         if ($stage === 'notify') {
             return ['state' => 'skipped', 'progress' => ['note' => $reason]];
         }
