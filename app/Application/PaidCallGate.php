@@ -46,6 +46,11 @@ final class PaidCallGate
      */
     public function reserve(string $role, int $runId, string $requestKey, ?int $proposedMicros = null): array
     {
+        return $this->reserveWith($role, $runId, $requestKey, $proposedMicros, null);
+    }
+
+    private function reserveWith(string $role, int $runId, string $requestKey, ?int $proposedMicros, ?int $draftId): array
+    {
         $pdo = $this->db->pdo();
         $key = hash('sha256', $role . ':' . $requestKey);
         $pdo->beginTransaction();
@@ -57,7 +62,9 @@ final class PaidCallGate
                 $pdo->rollBack();
                 return ['allowed' => false, 'reasons' => ['duplicate_request' => 'This paid call was already reserved.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
             }
-            $decision = $this->check($role, $runId, $proposedMicros);
+            $decision = $draftId === null
+                ? $this->check($role, $runId, $proposedMicros)
+                : $this->checkDraft($role, $runId, $draftId, (int) $proposedMicros);
             if (!$decision['allowed']) {
                 $pdo->rollBack();
                 return $decision;
@@ -73,6 +80,89 @@ final class PaidCallGate
             return $decision + ['request_id' => $id];
         } catch (\Throwable $e) {
             if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Readiness preview for confirming live research and a script on a live-feed run. It never authorises a call.
+     *
+     * @return array{allowed:bool,reasons:array<string,string>,estimate_micros:?int,warning:bool,pricing_version:?string}
+     */
+    public function previewLiveDraft(string $role, int $runId, int $micros): array
+    {
+        return $this->evaluate($role, $runId, $micros, false, true);
+    }
+
+    /** Reserves one sized call of a live draft the owner has confirmed for this run. */
+    public function reserveLiveDraft(string $role, int $runId, int $draftId, string $requestKey, int $micros): array
+    {
+        return $this->reserveWith($role, $runId, $requestKey, $micros, $draftId);
+    }
+
+    private function checkDraft(string $role, int $runId, int $draftId, int $micros): array
+    {
+        $stmt = $this->db->pdo()->prepare("SELECT ceiling_micros, spent_before_micros FROM live_drafts WHERE id = ? AND run_id = ? AND state = 'active' FOR UPDATE");
+        $stmt->execute([$draftId, $runId]);
+        $draft = $stmt->fetch();
+        if ($draft === false) {
+            return ['allowed' => false, 'reasons' => ['draft_unconfirmed' => 'Live research and scripting were not confirmed for this run.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
+        }
+        $decision = $this->evaluate($role, $runId, $micros, false, true);
+        $spend = $this->spend($runId);
+        $used = $spend['committed'] + $spend['reserved'] - (int) $draft['spent_before_micros'];
+        if ($micros < 1 || $used + $micros > (int) $draft['ceiling_micros']) {
+            $decision['reasons']['draft_ceiling'] = 'This call would go over the amount confirmed for this draft.';
+            $decision['allowed'] = false;
+        }
+        return $decision;
+    }
+
+    /** Replaces a reservation with the cost of the tokens actually used. */
+    public function settle(int $requestId, int $actualMicros, array $usage, string $reason): void
+    {
+        $this->close($requestId, 'settled', max(0, $actualMicros), $usage, $reason);
+    }
+
+    /** Frees a reservation when it is known that nothing was billed. */
+    public function release(int $requestId, string $reason): void
+    {
+        $this->close($requestId, 'released', null, [], $reason);
+    }
+
+    private function close(int $requestId, string $status, ?int $actual, array $usage, string $reason): void
+    {
+        $reason = mb_substr($reason, 0, 255);
+        $pdo = $this->db->pdo();
+        $own = !$pdo->inTransaction();
+        if ($own) {
+            $pdo->beginTransaction();
+        }
+        try {
+            $stmt = $pdo->prepare("SELECT run_id, predicted_cost_micros, status FROM provider_requests WHERE id = ? FOR UPDATE");
+            $stmt->execute([$requestId]);
+            $row = $stmt->fetch();
+            if ($row !== false && $row['status'] === 'reserved') {
+                $now = $this->clock->nowUtc()->format('Y-m-d H:i:s.u');
+                $version = $pdo->prepare("SELECT pricing_version, occurred_at FROM cost_ledger WHERE provider_request_id = ? AND entry_type = 'reserve' LIMIT 1");
+                $version->execute([$requestId]);
+                $reserved = $version->fetch();
+                $entry = $pdo->prepare('INSERT INTO cost_ledger (provider_request_id, run_id, entry_type, money_micros, currency, gbp_micros, fx_rate_text, pricing_version, occurred_at, reason) VALUES (?, ?, ?, ?, \'GBP\', ?, \'1\', ?, ?, ?)');
+                $cost = (int) $row['predicted_cost_micros'];
+                $entry->execute([$requestId, $row['run_id'], 'release', $cost, $cost, $reserved['pricing_version'], $now, $actual === null ? $reason : 'Reservation released on settlement']);
+                if ($actual !== null) {
+                    $entry->execute([$requestId, $row['run_id'], 'settle', $actual, $actual, $reserved['pricing_version'], $now, $reason]);
+                }
+                $pdo->prepare('UPDATE provider_requests SET status = ?, actual_cost_micros = ?, usage_json = ?, settled_at = ?, attempts = 1 WHERE id = ?')
+                    ->execute([$status, $actual ?? 0, json_encode($usage, JSON_UNESCAPED_SLASHES), $now, $requestId]);
+            }
+            if ($own) {
+                $pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($own && $pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             throw $e;
@@ -100,21 +190,25 @@ final class PaidCallGate
     }
 
     /** @return array{allowed:bool,reasons:array<string,string>,estimate_micros:?int,warning:bool,pricing_version:?string} */
-    private function evaluate(string $role, ?int $runId, ?int $proposedMicros, bool $dryRun): array
+    private function evaluate(string $role, ?int $runId, ?int $proposedMicros, bool $dryRun, bool $liveDraft = false): array
     {
         $def = Providers::ROLES[$role] ?? null;
-        if ($def === null || !$def['paid']) {
+        if ($def === null || !$def['paid'] || ($liveDraft && !in_array($role, ['research', 'script'], true))) {
             return ['allowed' => false, 'reasons' => ['unknown_provider' => 'This is not a paid provider.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
         }
         $reasons = [];
-        if (!$dryRun && $this->adapters->useFixtures()) {
+        if (!$dryRun && !$liveDraft && $this->adapters->useFixtures()) {
             $reasons['fixture_mode'] = 'The app is in fixture mode.';
         }
         if ($runId !== null) {
             $stmt = $this->db->pdo()->prepare('SELECT feed_mode FROM runs WHERE id = ?');
             $stmt->execute([$runId]);
             $mode = $stmt->fetchColumn();
-            if ($mode !== FeedMode::STANDARD) {
+            if ($liveDraft) {
+                if ($mode !== FeedMode::LIVE_FEEDS) {
+                    $reasons['run_mode'] = 'Only live-feed runs can make a confirmed live draft.';
+                }
+            } elseif ($mode !== FeedMode::STANDARD) {
                 $reasons['run_mode'] = 'Fixture and live-feed runs never make paid calls.';
             }
         } elseif (!$dryRun) {
@@ -125,7 +219,9 @@ final class PaidCallGate
         }
         $price = $this->setup->price($role);
         $estimate = $price === null ? null : (int) $price['estimate_micros'];
-        if ($estimate !== null && $proposedMicros !== null) {
+        if ($estimate !== null && $proposedMicros !== null && $liveDraft) {
+            $estimate = max(1, $proposedMicros);
+        } elseif ($estimate !== null && $proposedMicros !== null) {
             $estimate = max($estimate, $proposedMicros);
         }
         $warning = false;

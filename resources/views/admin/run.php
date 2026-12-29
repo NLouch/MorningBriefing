@@ -3,6 +3,7 @@
 <p><?= $e($run['public_id']) ?> · <?= $e($run['state']) ?></p>
 <?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?>
 <?php include __DIR__ . ($live ? '/live-feeds.php' : '/fixture-preview.php'); ?>
+<?php if ($live): ?><?php include __DIR__ . '/live-draft.php'; ?><?php endif; ?>
 <ol class="timeline">
 <?php foreach ($stages as $stage): ?>
     <li>
@@ -68,7 +69,7 @@
         </ul>
     <?php endforeach; ?>
 <?php endif; ?>
-<?php if (!empty($script['segments'])): ?>
+<?php if (!$live && !empty($script['segments'])): ?>
     <h2>Fixture script</h2>
     <?php foreach ($script['segments'] as $segment): ?>
         <p><strong>Presenter <?= $e($segment['speaker_id']) ?></strong> · <?= $e($segment['display_text']) ?></p>

@@ -32,7 +32,13 @@ To try real news without turning on paid providers, add an RSS or Atom feed on t
 
 ## Provider setup
 
-Open **Provider setup** in the newsroom to prepare credentials, model IDs, two presenter voices, spending limits and prices. Credentials saved in the newsroom are encrypted with a key that `php bin/migrate.php` creates once in `config/credentials.key`. Keep a safe copy of that file. A usable key set in `credentials.encryption_key` or `CREDENTIAL_ENCRYPTION_KEY` is used instead. A too-short, reused or placeholder value is ignored, and the key file is used. Provider keys can also stay in server configuration, which takes precedence. This setup does not enable any paid stage. See `docs/adr/011-provider-setup.md`.
+Open **Provider setup** in the newsroom to prepare credentials, model IDs, two presenter voices, spending limits and prices. Credentials saved in the newsroom are encrypted with a key that `php bin/migrate.php` creates once in `config/credentials.key`. Keep a safe copy of that file. A usable key set in `credentials.encryption_key` or `CREDENTIAL_ENCRYPTION_KEY` is used instead. A too-short, reused or placeholder value is ignored, and the key file is used. Provider keys can also stay in server configuration, which takes precedence. Saving setup does not start any paid call. See `docs/adr/011-provider-setup.md`.
+
+## Live research and script drafts
+
+Once a live-feed run has finished selection, choose **Review cost** on the run inspector or in the editorial studio and confirm to have OpenAI research the included stories and write a two-presenter script. Keep the page open while it works. Money is reserved before each request and settled from the tokens used. The result is an unpublished live draft; audio and publication stay off. `ADAPTER_MODE=fixture` can stay on, and no other run or worker pass spends money. See `docs/adr/012-live-research-script.md`.
+
+For local previews, `OPENAI_MOCK_URL=http://127.0.0.1:8099/v1` with `APP_ENV=local` or `test` sends these requests to a mock server such as `php -S 127.0.0.1:8099 tests/fixtures/fake-openai-server.php`.
 
 ## Tests
 

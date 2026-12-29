@@ -24,6 +24,15 @@ final class SynthesiseService
      */
     public function synthesise(array $unit): array
     {
+        $mode = $this->db->pdo()->prepare('SELECT feed_mode FROM runs WHERE id = ?');
+        $mode->execute([(int) $unit['run_id']]);
+        if (\MorningBrief\Domain\Pipeline\FeedMode::isLiveFeeds($mode->fetch() ?: [])) {
+            return [
+                'state' => 'blocked',
+                'error' => 'live_feeds_synthesis_blocked',
+                'progress' => ['note' => 'Audio is off for live-feed runs. No paid call was made.'],
+            ];
+        }
         if (!$this->adapters->useFixtures()) {
             return [
                 'state' => 'blocked',

@@ -1,0 +1,52 @@
+<?php
+use MorningBrief\Domain\Budget\Money;
+$money = static fn (int $m): string => Money::gbpFromMicros((int) (ceil($m / 10000) * 10000));
+$about = static fn (int $m): string => Money::gbpFromMicros(max($m > 0 ? 10000 : 0, (int) (round($m / 10000) * 10000)));
+$q = $quote;
+$plan = $q['plan'];
+$groups = ['research' => 'Research', 'script' => 'Script'];
+?>
+<h1>Live research and script</h1>
+<p class="notice-admin">This creates a live draft for review in the newsroom. It is not published, and no audio is made.</p>
+<?php if ($mock): ?><p class="notice-admin">This local preview uses a mock OpenAI endpoint.</p><?php endif; ?>
+<?php if (!empty($error)): ?><p class="error" role="alert"><?= $e($error) ?></p><?php endif; ?>
+<section class="live-feeds" aria-label="Cost estimate">
+    <h2>Estimated cost</h2>
+    <p class="live-draft-total">About <?= $e($about($q['typical_micros'])) ?></p>
+    <p>At most <?= $e($money($q['max_micros'])) ?> will be reserved, including headroom. Actual spend is recorded from the tokens OpenAI reports.</p>
+    <ul class="live-feed-list">
+    <?php foreach ($groups as $role => $label):
+        $calls = array_values(array_filter($q['calls'], static fn (array $c): bool => $c['role'] === $role));
+        if ($calls === []) { continue; } ?>
+        <li>
+            <strong><?= $e($label) ?> · <?= $e($plan['models'][$role] ?: 'no model') ?></strong>
+            <span><?= count($calls) ?> request<?= count($calls) === 1 ? '' : 's' ?> · about <?= number_format(array_sum(array_column($calls, 'typical_tokens'))) ?> tokens · about <?= $e($about(array_sum(array_column($calls, 'typical_micros')))) ?> · at most <?= $e($money(array_sum(array_column($calls, 'max_micros')))) ?></span>
+        </li>
+    <?php endforeach; ?>
+    </ul>
+    <?php if ($q['warning'] && $q['allowed']): ?><p class="bad-text">The maximum for this draft would pass your spending warning threshold.</p><?php endif; ?>
+</section>
+<section class="setup-card">
+    <h2>What will be written</h2>
+    <p><?= count($plan['stories']) ?> included <?= count($plan['stories']) === 1 ? 'story' : 'stories' ?>. Research uses the headlines and short summaries stored from your feeds. Full article pages are not fetched, so the draft may be shorter than the <?= (int) $plan['target_minutes'] ?>-minute target.</p>
+    <?php if ($plan['skipped'] > 0): ?><p class="muted-admin"><?= (int) $plan['skipped'] ?> included <?= $plan['skipped'] === 1 ? 'story is' : 'stories are' ?> left out because of exclusions, missing source text or the limit of <?= \MorningBrief\Application\LiveDraftService::MAX_STORIES ?> stories.</p><?php endif; ?>
+    <?php if ($plan['stories'] !== []): ?>
+    <ol><?php foreach ($plan['stories'] as $s): ?><li><?= $e($s['title']) ?></li><?php endforeach; ?></ol>
+    <?php endif; ?>
+    <p class="muted-admin">Keep the page open while it works. If you leave, reopen the run inspector to continue.</p>
+    <?php if (!$q['allowed']): ?>
+        <div role="alert">
+            <p class="bad-text">This draft cannot start:</p>
+            <ul><?php foreach ($q['reasons'] as $reason): ?><li><?= $e($reason) ?></li><?php endforeach; ?></ul>
+        </div>
+        <p><a href="<?= $e($url('/admin/setup')) ?>">Check provider setup</a></p>
+    <?php else: ?>
+        <form method="post" action="<?= $e($url('/admin/runs/' . $run['public_id'] . '/live-draft')) ?>" class="stack" data-once>
+            <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+            <input type="hidden" name="plan" value="<?= $e($q['token']) ?>">
+            <label class="check"><input type="checkbox" name="confirm" value="1" required> <span>Spend up to <?= $e($money($q['max_micros'])) ?> on OpenAI for this run</span></label>
+            <button type="submit">Confirm and start</button>
+        </form>
+    <?php endif; ?>
+</section>
+<p><a href="<?= $e($url('/admin/runs/' . $run['public_id'])) ?>">Back to the run inspector</a></p>

@@ -13,7 +13,7 @@ $keys = array_keys(SetupController::STEPS);
 $next = $keys[array_search($step, $keys, true) + 1] ?? null;
 ?>
 <h1>Provider setup</h1>
-<p class="notice-admin">Setting up providers here does not start any paid calls. Fixture runs and live-feed runs stay unpaid, and publication stays blocked.</p>
+<p class="notice-admin">Setting up providers here does not start any paid calls. Paid OpenAI research and scripting run only when you confirm a live draft on a live-feed run. Fixture runs stay unpaid, and publication stays blocked.</p>
 <nav class="setup-steps" aria-label="Setup steps">
     <?php foreach (SetupController::STEPS as $key => $label): ?>
         <a href="<?= $e($stepUrl($key)) ?>"<?= $key === $step ? ' aria-current="step"' : '' ?>><?= $e($label) ?></a>
@@ -158,7 +158,7 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
         <button type="submit">Save limits</button>
     </form>
     <h2>Estimated pricing</h2>
-    <p>Copy prices from each provider's current price list, converted to pounds. Each estimate adds <?= SetupService::HEADROOM_PCT ?>% headroom. A provider without a price for its chosen model cannot make paid calls.</p>
+    <p>Copy prices from each provider's current price list, converted to pounds. Each estimate adds <?= SetupService::HEADROOM_PCT ?>% headroom. A provider without a price for its chosen model cannot make paid calls. For research and script, enter the tokens for a whole episode. Live drafts check that figure and then reserve for each request based on its actual size.</p>
     <div class="setup-grid">
     <?php foreach (Providers::ROLES as $role => $def): if (!$def['paid']) { continue; } $o = $overview[$role]; $p = $o['price']; ?>
         <section class="setup-card" id="price-<?= $e($role) ?>">
@@ -207,7 +207,7 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
             <h3><?= $e($o['label']) ?></h3>
             <?php if ($g !== null): ?>
                 <?php if ($g['allowed']): ?>
-                    <p class="ok-text">Ready: a call of about <?= $e($gbp((int) $g['estimate_micros'])) ?> would pass the check once paid stages are enabled.<?= $g['warning'] ? ' This is above your warning threshold.' : '' ?></p>
+                    <p class="ok-text">Ready: a call of about <?= $e($gbp((int) $g['estimate_micros'])) ?> would pass the check<?= in_array($role, ['research', 'script'], true) ? ' for a confirmed live draft' : ' once this paid stage is enabled' ?>.<?= $g['warning'] ? ' This is above your warning threshold.' : '' ?></p>
                 <?php else: ?>
                     <p class="bad-text">Would be blocked</p>
                     <ul class="setup-list"><?php foreach ($g['reasons'] as $r): ?><li><?= $e($r) ?></li><?php endforeach; ?></ul>

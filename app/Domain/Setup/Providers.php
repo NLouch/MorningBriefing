@@ -36,10 +36,10 @@ final class Providers
 
     /** Example model IDs offered as suggestions only. Any valid ID can be entered. */
     public const SUGGESTED_MODELS = [
-        'research' => ['gpt-5', 'gpt-5-mini', 'gpt-4.1'],
-        'script' => ['gpt-5', 'gpt-5-mini', 'gpt-4.1'],
-        'image' => ['gpt-image-1'],
-        'tts' => ['eleven_multilingual_v2', 'eleven_flash_v2_5'],
+        'research' => ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
+        'script' => ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
+        'image' => ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'],
+        'tts' => ['eleven_v4', 'eleven_v4_turbo'],
     ];
 
     public static function validId(string $id): bool

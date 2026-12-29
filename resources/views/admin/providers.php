@@ -2,7 +2,7 @@
 <p>Secrets are never shown. Use <a href="<?= $e($url('/admin/setup')) ?>">Provider setup</a> to add credentials, choose models and test connections.</p>
 <?php include __DIR__ . '/setup-status.php'; ?>
 <h2>Adapters in use</h2>
-<p class="muted-admin">These are the adapters the pipeline uses now. In fixture mode they stay unpaid fixtures.</p>
+<p class="muted-admin">These are the adapters the pipeline uses now. In fixture mode they stay unpaid fixtures. Confirmed live drafts on live-feed runs use the saved OpenAI setup.</p>
 <table class="data">
     <thead><tr><th>Kind</th><th>Adapter</th><th>Credentials</th><th>Notes</th></tr></thead>
     <tbody>
