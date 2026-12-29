@@ -18,7 +18,9 @@ echo $ran === [] ? "No pending migrations.\n" : ('Applied: ' . implode(', ', $ra
 
 if (($config['env'] ?? '') !== 'test') {
     try {
-        echo CredentialKey::describe(CredentialKey::ensureFromFiles($db, $config['root'])), "\n";
+        foreach (CredentialKey::ensureFromFiles($db, $config['root']) as $line) {
+            echo ($line['level'] === 'warning' ? 'WARNING: ' : ''), $line['message'], "\n";
+        }
     } catch (RuntimeException $e) {
         fwrite(STDERR, $e->getMessage() . "\n");
         exit(1);

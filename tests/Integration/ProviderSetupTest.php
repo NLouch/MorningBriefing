@@ -148,7 +148,7 @@ final class ProviderSetupTest extends TestCase
         $none = $this->boot(['credentials' => ['encryption_key' => '', 'key_file' => sys_get_temp_dir() . '/mb-missing-' . bin2hex(random_bytes(6))]]);
         $this->assertFalse($none->setup->store()->available());
         $this->assertStringContainsString('Saving credentials here is off.', $this->page('credentials', $none));
-        $same = $this->boot(['credentials' => ['encryption_key' => (string) $this->app->config['key']]]);
+        $same = $this->boot(['credentials' => ['encryption_key' => (string) $this->app->config['key'], 'key_file' => sys_get_temp_dir() . '/mb-missing-' . bin2hex(random_bytes(6))]]);
         $this->assertFalse($same->setup->store()->available());
 
         $store = $this->app->setup->store();
@@ -182,18 +182,14 @@ final class ProviderSetupTest extends TestCase
             $this->assertSame('configured', CredentialKey::ensure($this->app->db, $configured));
             $this->assertFileDoesNotExist($file);
 
-            $weak = array_replace_recursive($configured, ['credentials' => ['encryption_key' => 'too-short']]);
-            $this->assertSame('unusable', CredentialKey::ensure($this->app->db, $weak));
-            $this->assertFileDoesNotExist($file);
-            $legacy = array_replace_recursive($configured, ['credentials' => ['encryption_key' => 'GENERATE_A_SEPARATE_CREDENTIAL_KEY']]);
-            $this->assertSame('', CredentialKey::configured($legacy));
-
-            $this->assertSame('created', CredentialKey::ensure($this->app->db, $legacy));
+            $this->assertSame('created', CredentialKey::ensure($this->app->db, $before->config));
             $value = trim((string) file_get_contents($file));
             $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $value);
             $this->assertSame('0600', substr(sprintf('%o', fileperms($file)), -4));
             $this->assertNotSame($this->app->config['key'], $value);
             $this->assertSame('existing', CredentialKey::ensure($this->app->db, $before->config));
+            $this->assertSame('configured', CredentialKey::ensure($this->app->db, $configured));
+            $this->assertSame('config', CredentialKey::store($this->app->db, $configured)->source);
             $this->assertSame($value, trim((string) file_get_contents($file)));
             $this->assertStringNotContainsString($value, CredentialKey::describe('created'));
             $this->assertSame(['credentials.key'], array_values(array_diff(scandir($dir), ['.', '..'])));
@@ -239,6 +235,129 @@ final class ProviderSetupTest extends TestCase
                 }
             }
             rmdir($dir);
+        }
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function unusableKeys(): array
+    {
+        return [
+            'too short' => ['short-value', 'it is too short'],
+            'bracket placeholder' => ['<new 64-character random value>', 'it is a placeholder'],
+            'paste placeholder' => ['paste a new 64-character random value', 'it is a placeholder'],
+            'old page placeholder' => ['a new random value of 64 characters', 'it is a placeholder'],
+            'legacy template' => ['GENERATE_A_SEPARATE_CREDENTIAL_KEY', 'it is a placeholder'],
+            'app key' => ['@app', 'it matches the app key or the backup key'],
+            'backup key' => ['@backup', 'it matches the app key or the backup key'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unusableKeys')]
+    public function testUnusableConfiguredKeyFallsBackToTheKeyFile(string $value, string $reason): void
+    {
+        $dir = sys_get_temp_dir() . '/mb-key-' . bin2hex(random_bytes(6));
+        mkdir($dir, 0700);
+        $file = $dir . '/credentials.key';
+        $value = match ($value) {
+            '@app' => (string) $this->app->config['key'],
+            '@backup' => (string) $this->app->config['backup']['encryption_key'],
+            default => $value,
+        };
+        $overrides = ['credentials' => ['encryption_key' => $value, 'key_file' => $file]];
+        try {
+            $before = $this->boot($overrides);
+            $this->assertFalse($before->setup->store()->available());
+            $this->assertStringContainsString($reason, (string) $before->setup->store()->problem());
+            $this->assertFileDoesNotExist($file);
+
+            $log = CredentialKey::report($this->app->db, $before->config);
+            $this->assertSame(['info', 'info'], array_column($log, 'level'));
+            $this->assertStringContainsString($reason, $log[0]['message']);
+            $this->assertStringContainsString('Created', $log[1]['message']);
+            $key = (string) file_get_contents($file);
+            $this->assertStringNotContainsString($value, (string) json_encode($log));
+            $this->assertStringNotContainsString(trim($key), (string) json_encode($log));
+
+            $web = $this->boot($overrides);
+            $this->assertSame('file', $web->setup->store()->source);
+            $web->setup->saveCredential('openai', self::DUMMY);
+            $this->assertStringContainsString('config/credentials.key', $this->page('credentials', $web));
+
+            $this->assertSame('existing', CredentialKey::ensure($this->app->db, $web->config));
+            $this->assertSame($key, file_get_contents($file));
+            $again = $this->boot($overrides);
+            $this->assertSame('file', $again->setup->store()->source);
+            $this->assertSame(self::DUMMY, $again->setup->credential('openai'));
+
+            unlink($file);
+            $log = CredentialKey::report($this->app->db, $again->config);
+            $this->assertSame(['warning'], array_column($log, 'level'));
+            $this->assertStringContainsString('Credential storage is off', $log[0]['message']);
+            $this->assertStringContainsString($reason, $log[0]['message']);
+            $this->assertFileDoesNotExist($file);
+            $this->assertFalse($this->boot($overrides)->setup->store()->available());
+        } finally {
+            if (is_file($file)) {
+                unlink($file);
+            }
+            rmdir($dir);
+        }
+    }
+
+    public function testCredentialsSavedWithAUsablePlaceholderKeepWorking(): void
+    {
+        $dir = sys_get_temp_dir() . '/mb-key-' . bin2hex(random_bytes(6));
+        mkdir($dir, 0700);
+        $file = $dir . '/credentials.key';
+        $value = 'paste a new 64-character random value';
+        $overrides = ['credentials' => ['encryption_key' => $value, 'key_file' => $file]];
+        try {
+            (new CredentialStore($this->app->db, $value))->put('openai', self::DUMMY);
+            $web = $this->boot($overrides);
+            $this->assertSame('config', $web->setup->store()->source);
+            $this->assertSame(self::DUMMY, $web->setup->credential('openai'));
+            $log = CredentialKey::report($this->app->db, $web->config);
+            $this->assertSame(['warning'], array_column($log, 'level'));
+            $this->assertStringContainsString('Still using the configured credential encryption key', $log[0]['message']);
+            $this->assertFileDoesNotExist($file);
+
+            $stale = str_repeat('a', 64) . "\n";
+            file_put_contents($file, $stale);
+            $this->assertSame('placeholder_in_use', CredentialKey::ensure($this->app->db, $web->config));
+            $this->assertSame(self::DUMMY, $this->boot($overrides)->setup->credential('openai'));
+
+            $this->reset();
+            $this->assertSame('existing', CredentialKey::ensure($this->app->db, $web->config));
+            $this->assertSame($stale, file_get_contents($file));
+            $this->assertSame('file', $this->boot($overrides)->setup->store()->source);
+        } finally {
+            if (is_file($file)) {
+                unlink($file);
+            }
+            rmdir($dir);
+        }
+    }
+
+    public function testMissingSodiumIsReportedWithoutCreatingAKey(): void
+    {
+        $file = sys_get_temp_dir() . '/mb-missing-' . bin2hex(random_bytes(6));
+        foreach (['', 'short-value', str_repeat('k', 40)] as $value) {
+            $config = array_replace_recursive($this->app->config, ['credentials' => ['encryption_key' => $value, 'key_file' => $file]]);
+            $log = CredentialKey::report($this->app->db, $config, false);
+            $this->assertSame(['warning'], array_column($log, 'level'));
+            $this->assertStringContainsString('sodium PHP extension is not available', $log[0]['message']);
+            $this->assertFileDoesNotExist($file);
+        }
+        $this->assertStringContainsString('::warning::', (string) file_get_contents(dirname(__DIR__, 2) . '/bin/staging-setup.php'));
+    }
+
+    public function testRealKeysAreNotPlaceholders(): void
+    {
+        foreach ([bin2hex(random_bytes(32)), base64_encode(random_bytes(32)), 'test-credential-key-not-for-production', 'local-credential-key-not-for-production', 'correct horse battery staple 2026'] as $value) {
+            $this->assertFalse(CredentialKey::isPlaceholder($value));
+        }
+        foreach (['GENERATE_A_UNIQUE_32_BYTE_KEY', 'YOUR_CREDENTIAL_KEY', 'replace this with your key', 'CHANGE_ME', 'php -r \'echo bin2hex(random_bytes(32)), PHP_EOL;\''] as $value) {
+            $this->assertTrue(CredentialKey::isPlaceholder($value), $value);
         }
     }
 

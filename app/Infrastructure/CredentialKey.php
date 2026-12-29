@@ -11,7 +11,6 @@ namespace MorningBrief\Infrastructure;
 final class CredentialKey
 {
     public const RELATIVE_PATH = 'config/credentials.key';
-    private const LEGACY_PLACEHOLDER = 'GENERATE_A_SEPARATE_CREDENTIAL_KEY';
 
     public static function path(array $config): string
     {
@@ -21,13 +20,46 @@ final class CredentialKey
 
     public static function configured(array $config): string
     {
-        $value = (string) ($config['credentials']['encryption_key'] ?? '');
-        // The old staging template's placeholder is not a key.
-        return trim($value) === self::LEGACY_PLACEHOLDER ? '' : $value;
+        return trim((string) ($config['credentials']['encryption_key'] ?? ''));
     }
 
-    /** Runs ensure() with the configuration the web app loads. */
-    public static function ensureFromFiles(Database $db, string $root): string
+    public static function sodiumAvailable(): bool
+    {
+        return function_exists('sodium_crypto_aead_xchacha20poly1305_ietf_encrypt');
+    }
+
+    /** Recognises template text from the instructions, examples and docs. */
+    public static function isPlaceholder(#[\SensitiveParameter] string $value): bool
+    {
+        $value = trim($value, " \t\n\r\"'`");
+        if (preg_match('/^(<[^<>]+>|\[[^\[\]]*\]|\{[^{}]*\})$/', $value) === 1) {
+            return true;
+        }
+        $words = trim((string) preg_replace('/[^a-z0-9]+/', ' ', strtolower($value)));
+        return preg_match('/^(generate (a|your|new)|paste|your\s|insert|replace (this|me|with)|enter (a|your)|change ?me|fill in)\b/', $words) === 1
+            || preg_match('/\b(random (value|string|key|secret|characters|bytes)|new random|placeholder|change ?me|replace (me|this)|key goes here|bin2hex random|openssl rand)\b/', $words) === 1;
+    }
+
+    /** A fixed description of why a configured key is not used, or null when it is usable. */
+    public static function unusableReason(#[\SensitiveParameter] string $value, array $others): ?string
+    {
+        $value = trim($value);
+        return match (true) {
+            self::isPlaceholder($value) => 'it is a placeholder',
+            strlen($value) < CredentialStore::MIN_KEY_LENGTH => 'it is too short',
+            in_array($value, array_map(static fn ($o): string => trim((string) $o), $others), true) => 'it matches the app key or the backup key',
+            default => null,
+        };
+    }
+
+    /** @return list<string> */
+    private static function others(array $config): array
+    {
+        return [(string) ($config['key'] ?? ''), (string) ($config['backup']['encryption_key'] ?? '')];
+    }
+
+    /** Runs ensure() with the configuration the web app loads and returns safe lines to print. */
+    public static function ensureFromFiles(Database $db, string $root): array
     {
         \MorningBrief\Env::loadAppFiles($root);
         $config = require $root . '/config/app.php';
@@ -35,20 +67,84 @@ final class CredentialKey
         if (is_file($local) && (string) ($config['env'] ?? '') !== 'test') {
             $config = array_replace_recursive($config, require $local);
         }
-        return self::ensure($db, $config);
+        return self::report($db, $config);
+    }
+
+    /**
+     * @return list<array{level: 'info'|'warning', message: string}>
+     */
+    public static function report(Database $db, array $config, ?bool $sodium = null): array
+    {
+        $sodium ??= self::sodiumAvailable();
+        $outcome = self::ensure($db, $config, $sodium);
+        $lines = [];
+        $configured = self::configured($config);
+        $reason = $configured !== '' && $sodium ? self::unusableReason($configured, self::others($config)) : null;
+        if ($reason !== null && in_array($outcome, ['created', 'existing'], true)) {
+            $lines[] = ['level' => 'info', 'message' => 'Ignoring the configured credential encryption key because ' . $reason . '. config/local.php was not changed.'];
+        }
+        $lines[] = match ($outcome) {
+            'no_sodium' => ['level' => 'warning', 'message' => 'Credential storage is off: the sodium PHP extension is not available. No credential key file was created.'],
+            'unusable' => ['level' => 'warning', 'message' => 'Credential storage is off: the configured credential encryption key cannot be used because ' . $reason . ', and saved credentials exist. No key file was created.'],
+            'placeholder_in_use' => ['level' => 'warning', 'message' => 'Still using the configured credential encryption key, although it is a placeholder, because saved credentials were encrypted with it. Remove those credentials and run php bin/migrate.php to switch to a generated key.'],
+            default => ['level' => 'info', 'message' => self::describe($outcome)],
+        };
+        return $lines;
+    }
+
+    /**
+     * Chooses which key to use. Shared by the CLI and the web app.
+     *
+     * @return 'config'|'placeholder_in_use'|'file'|'blocked'
+     */
+    private static function choice(Database $db, array $config): string
+    {
+        $configured = self::configured($config);
+        $others = self::others($config);
+        if ($configured === '') {
+            return 'file';
+        }
+        if (self::unusableReason($configured, $others) === null) {
+            return 'config';
+        }
+        $saved = self::hasCredentials($db);
+        if ($saved) {
+            $placeholder = new CredentialStore($db, $configured, $others);
+            if ($placeholder->available()) {
+                foreach (array_keys($placeholder->saved()) as $name) {
+                    if ($placeholder->reveal((string) $name) !== null) {
+                        return 'placeholder_in_use';
+                    }
+                }
+            }
+        }
+        return $saved && !self::exists(self::path($config)) ? 'blocked' : 'file';
     }
 
     /** Read-only lookup for the web app. */
     public static function store(Database $db, array $config): CredentialStore
     {
-        $others = [(string) ($config['key'] ?? ''), (string) ($config['backup']['encryption_key'] ?? '')];
+        $others = self::others($config);
         $configured = self::configured($config);
-        if (trim($configured) !== '') {
+        if (!self::sodiumAvailable()) {
             return new CredentialStore($db, $configured, $others);
+        }
+        $choice = self::choice($db, $config);
+        if ($choice === 'config' || $choice === 'placeholder_in_use') {
+            return new CredentialStore($db, $configured, $others);
+        }
+        if ($choice === 'blocked') {
+            return new CredentialStore($db, '', $others, 'Saved credentials exist, but the configured credential encryption key cannot be used because ' . self::unusableReason($configured, $others) . ' and ' . self::RELATIVE_PATH . ' is missing.', 'file');
         }
         $path = self::path($config);
         if (!self::exists($path)) {
-            $problem = self::hasCredentials($db) ? self::missingMessage() : 'The credential key file ' . self::RELATIVE_PATH . ' has not been created yet.';
+            if (self::hasCredentials($db)) {
+                $problem = self::missingMessage();
+            } elseif ($configured !== '') {
+                $problem = 'The configured credential encryption key cannot be used because ' . self::unusableReason($configured, $others) . ', and the key file ' . self::RELATIVE_PATH . ' has not been created yet.';
+            } else {
+                $problem = 'The credential key file ' . self::RELATIVE_PATH . ' has not been created yet.';
+            }
             return new CredentialStore($db, '', $others, $problem, 'file');
         }
         $value = self::read($path);
@@ -59,15 +155,25 @@ final class CredentialKey
     }
 
     /**
-     * Creates the key file when no key is configured or stored and no credentials exist.
+     * Creates the key file when no usable key is configured or stored and no credentials exist.
      *
-     * @return 'configured'|'unusable'|'existing'|'created'
+     * @return 'configured'|'placeholder_in_use'|'unusable'|'no_sodium'|'existing'|'created'
      * @throws CredentialKeyException when the key is missing for saved credentials or cannot be used.
      */
-    public static function ensure(Database $db, array $config): string
+    public static function ensure(Database $db, array $config, ?bool $sodium = null): string
     {
-        if (trim(self::configured($config)) !== '') {
-            return self::store($db, $config)->available() ? 'configured' : 'unusable';
+        if (!($sodium ?? self::sodiumAvailable())) {
+            return 'no_sodium';
+        }
+        $choice = self::choice($db, $config);
+        if ($choice === 'config') {
+            return 'configured';
+        }
+        if ($choice === 'placeholder_in_use') {
+            return 'placeholder_in_use';
+        }
+        if ($choice === 'blocked') {
+            return 'unusable';
         }
         $path = self::path($config);
         if (self::exists($path)) {
@@ -84,7 +190,6 @@ final class CredentialKey
     {
         return match ($outcome) {
             'configured' => 'Using the configured credential encryption key.',
-            'unusable' => 'The configured credential encryption key cannot be used, so credential storage stays off. No key file was created.',
             'created' => 'Created the credential encryption key in ' . self::RELATIVE_PATH . '.',
             default => 'Credential encryption key already present in ' . self::RELATIVE_PATH . '.',
         };
