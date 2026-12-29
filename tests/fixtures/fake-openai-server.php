@@ -10,6 +10,14 @@ $dir = sys_get_temp_dir() . '/fake-openai';
 header('Content-Type: application/json');
 $path = (string) parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_PATH);
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_ends_with($path, '/images/generations')) {
+    if (is_file($dir . '/fail-image')) {
+        http_response_code(400);
+        exit(json_encode(['error' => ['code' => 'moderation_blocked']]));
+    }
+    sleep(2);
+    exit(json_encode(fake_openai_image()));
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_ends_with($path, '/responses')) {
     if (is_file($dir . '/fail')) {
         http_response_code(401);

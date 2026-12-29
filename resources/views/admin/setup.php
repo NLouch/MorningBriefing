@@ -13,7 +13,7 @@ $keys = array_keys(SetupController::STEPS);
 $next = $keys[array_search($step, $keys, true) + 1] ?? null;
 ?>
 <h1>Provider setup</h1>
-<p class="notice-admin">Setting up providers here does not start any paid calls. Paid OpenAI research, scripting and ElevenLabs audio run only when you confirm them on a live-feed run. Fixture runs stay unpaid, and publication stays blocked.</p>
+<p class="notice-admin">Setting up providers here does not start any paid calls. Paid OpenAI research, scripting and cover art, ElevenLabs audio and CloudConvert mastering run only when you confirm them on a live-feed run. Fixture runs stay unpaid and are never published.</p>
 <nav class="setup-steps" aria-label="Setup steps">
     <?php foreach (SetupController::STEPS as $key => $label): ?>
         <a href="<?= $e($stepUrl($key)) ?>"<?= $key === $step ? ' aria-current="step"' : '' ?>><?= $e($label) ?></a>
@@ -54,6 +54,8 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
         <section class="setup-card" id="credential-<?= $e($name) ?>">
             <h3><?= $e($c['label']) ?></h3>
             <?php if ($name === 'openai'): ?><p class="muted-admin">Used for research, script and images.</p><?php endif; ?>
+            <?php if ($name === 'cloudconvert'): ?><p class="muted-admin">Create a free account at cloudconvert.com, then make an API key under Dashboard, API keys with the task.read, task.write and user.read scopes.</p><?php endif; ?>
+            <?php if ($name === 'metoffice'): ?><p class="muted-admin">Subscribe to the free Global Spot plan on Met Office Weather DataHub and paste the API key it gives you. Then set the location on the <a href="<?= $e($url('/admin/weather')) ?>">Weather page</a>.</p><?php endif; ?>
             <?php if ($name === 'elevenlabs'): ?><p class="muted-admin">If the key has restricted access, allow Text to Speech and Voices read. Models read is optional, and leave IP allowlisting off.</p><?php endif; ?>
             <p class="<?= in_array($c['source'], ['config', 'stored'], true) ? 'ok-text' : 'muted-admin' ?>">
                 <?= match ($c['source']) {
@@ -68,7 +70,7 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
                     <?= $hidden('save_credential') ?>
                     <input type="hidden" name="name" value="<?= $e($name) ?>">
                     <label><?= $c['saved_at'] !== null ? 'New value' : 'Value' ?>
-                        <input type="password" name="credential" required maxlength="2000" autocomplete="new-password" spellcheck="false">
+                        <input type="password" name="credential" required maxlength="8000" autocomplete="new-password" spellcheck="false">
                     </label>
                     <button type="submit"><?= $c['saved_at'] !== null ? 'Replace' : 'Save' ?></button>
                 </form>
@@ -167,6 +169,8 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
                 <p class="muted-admin">Choose a model first on the <a href="<?= $e($stepUrl('models')) ?>">Models step</a>.</p>
             <?php else: ?>
                 <?php if ($o['has_model']): ?><p class="muted-admin">Model <code><?= $e($o['model']) ?></code></p><?php endif; ?>
+                <?php if ($role === 'cloudconvert'): ?><p class="muted-admin">CloudConvert sells 1,000 credits for about £13. Finishing reserves about 3 credits per episode. Enter a price even on the free plan so the budget check can run.</p><?php endif; ?>
+                <?php if ($role === 'image'): ?><p class="muted-admin">Each episode asks for one 1024×1024 medium-quality image.</p><?php endif; ?>
                 <p class="<?= $p ? 'ok-text' : 'muted-admin' ?>"><?= $p ? 'About ' . $e($gbp((int) $p['estimate_micros'])) . ' per call' : 'No price set.' ?></p>
                 <form method="post" action="<?= $e($url('/admin/setup')) ?>" class="stack">
                     <?= $hidden('save_price') ?>
@@ -207,7 +211,7 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
             <h3><?= $e($o['label']) ?></h3>
             <?php if ($g !== null): ?>
                 <?php if ($g['allowed']): ?>
-                    <p class="ok-text">Ready: a call of about <?= $e($gbp((int) $g['estimate_micros'])) ?> would pass the check<?= in_array($role, ['research', 'script', 'tts'], true) ? ' for a confirmed live draft' : ' once this paid stage is enabled' ?>.<?= $g['warning'] ? ' This is above your warning threshold.' : '' ?></p>
+                    <p class="ok-text">Ready: a call of about <?= $e($gbp((int) $g['estimate_micros'])) ?> would pass the check<?= in_array($role, ['research', 'script', 'tts', 'image', 'cloudconvert'], true) ? ' for a confirmed live-feed run' : ' once this paid stage is enabled' ?>.<?= $g['warning'] ? ' This is above your warning threshold.' : '' ?></p>
                 <?php else: ?>
                     <p class="bad-text">Would be blocked</p>
                     <ul class="setup-list"><?php foreach ($g['reasons'] as $r): ?><li><?= $e($r) ?></li><?php endforeach; ?></ul>

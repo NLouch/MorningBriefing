@@ -10,7 +10,8 @@
 <a class="skip" href="#main">Skip to content</a>
 <div class="admin-shell">
     <aside class="sidebar" id="sidebar">
-        <p class="side-kicker">The Morning Brief</p>
+        <?php if (!empty($programme['logo_id'])): ?><img class="brand-logo" src="<?= $e($url('/brand/logo?v=' . (int) $programme['logo_id'])) ?>" alt=""><?php endif; ?>
+        <p class="side-kicker"><?= $e($programme['name'] ?? 'The Morning Brief') ?></p>
         <p class="side-title">Newsroom</p>
         <nav aria-label="Admin">
             <p class="nav-label">Overview</p>
@@ -25,6 +26,7 @@
             <a href="<?= $e($url('/admin/sources')) ?>">Sources</a>
             <a href="<?= $e($url('/admin/exclusions')) ?>">Exclusions</a>
             <a href="<?= $e($url('/admin/format')) ?>">Format</a>
+            <a href="<?= $e($url('/admin/weather')) ?>">Weather</a>
             <a href="<?= $e($url('/admin/voices')) ?>">Voices</a>
             <a href="<?= $e($url('/admin/pronunciation')) ?>">Pronunciation</a>
             <a href="<?= $e($url('/admin/branding')) ?>">Branding</a>

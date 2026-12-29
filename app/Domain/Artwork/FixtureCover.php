@@ -133,6 +133,53 @@ final class FixtureCover
         return $cover->encode('Fixture test material. Not for publication. ' . $inputs['wordmark'] . ', ' . $inputs['date']);
     }
 
+    /** Plain branded cover for hosts without GD. Returns an RGB PNG scaled to $size. @param array{wordmark:string,date:string,canvas:string,accent:string} $inputs */
+    public static function plainPng(array $inputs, string $title, int $size): string
+    {
+        $cover = new self($inputs['canvas'], $inputs['accent']);
+        $seed = hash('sha256', $inputs['wordmark'] . '|' . $inputs['date'] . '|' . $title, true);
+        $cx = 380 + (ord($seed[0]) % 90);
+        $cover->circle($cx, 250, 120, self::SURFACE);
+        $cover->ring($cx, 250, 120, 8, self::ACCENT);
+        for ($i = 0; $i < 14; $i++) {
+            $height = 40 + (ord($seed[$i + 2]) % 120);
+            $cover->rect(48 + $i * 37, 380 - $height, 20, $height, self::STRIPE);
+        }
+        $y = 48;
+        foreach (self::wrap($inputs['wordmark'], 16) as $line) {
+            $cover->label(48, $y, $line, 5, self::INK);
+            $y += 47;
+        }
+        $cover->rect(48, $y + 4, 96, 8, self::ACCENT);
+        $y = 410;
+        foreach (self::wrap(self::text($title), 28) as $line) {
+            $cover->label(48, $y, $line, 3, self::INK);
+            $y += 32;
+        }
+        $cover->label(48, 520, $inputs['date'], 4, self::MUTED);
+        $cover->rect(0, self::SIZE - 12, self::SIZE, 12, self::ACCENT);
+        $rgb = array_map(static fn (array $c): string => chr($c[0]) . chr($c[1]) . chr($c[2]), $cover->palette);
+        $scan = '';
+        $cache = -1;
+        $line = '';
+        for ($row = 0; $row < $size; $row++) {
+            $src = intdiv($row * self::SIZE, $size);
+            if ($src !== $cache) {
+                $cache = $src;
+                $line = "\0";
+                $pixels = $cover->rows[$src];
+                for ($x = 0; $x < $size; $x++) {
+                    $line .= $rgb[ord($pixels[intdiv($x * self::SIZE, $size)])];
+                }
+            }
+            $scan .= $line;
+        }
+        return "\x89PNG\r\n\x1a\n"
+            . self::chunk('IHDR', pack('NNCCCCC', $size, $size, 8, 2, 0, 0, 0))
+            . self::chunk('IDAT', self::compress($scan))
+            . self::chunk('IEND', '');
+    }
+
     private static function text(string $value): string
     {
         $value = strtr($value, ['’' => "'", '–' => '-', '—' => '-']);

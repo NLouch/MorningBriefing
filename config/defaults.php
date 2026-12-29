@@ -35,6 +35,12 @@ return [
         'humour' => 'light',
         'tone' => 'warm_professional',
     ],
+    'weather' => [
+        'enabled' => false,
+        'place' => '',
+        'latitude' => '',
+        'longitude' => '',
+    ],
     'audio' => [
         'channels' => 1,
         'sample_rate' => 44100,

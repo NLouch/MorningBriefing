@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MorningBrief\Application;
 
+use MorningBrief\Domain\Package\PodcastFeed;
 use MorningBrief\Infrastructure\Database;
 
 final class FeedService
@@ -11,6 +12,8 @@ final class FeedService
     public function __construct(
         private readonly Database $db,
         private readonly string $appUrl,
+        private readonly ?SettingsService $settings = null,
+        private readonly ?EpisodeService $episodes = null,
     ) {
     }
 
@@ -44,35 +47,36 @@ final class FeedService
         return $row === false ? null : $row;
     }
 
+    public function revokeAll(): int
+    {
+        $stmt = $this->db->pdo()->prepare('UPDATE feed_tokens SET revoked_at = ? WHERE revoked_at IS NULL');
+        $stmt->execute([$this->db->now()]);
+        return $stmt->rowCount();
+    }
+
     public function rss(string $token): string
     {
-        $episodes = $this->db->pdo()->query("SELECT * FROM episodes WHERE status = 'published' ORDER BY published_at DESC")->fetchAll();
-        $programme = 'The Morning Brief';
-        $items = '';
-        foreach ($episodes as $episode) {
-            $guid = htmlspecialchars((string) $episode['guid'], ENT_XML1);
-            $title = htmlspecialchars((string) $episode['title'], ENT_XML1);
-            $link = htmlspecialchars($this->appUrl . '/episodes/' . $episode['public_id'], ENT_XML1);
-            $desc = htmlspecialchars((string) ($episode['summary'] ?? ''), ENT_XML1);
-            $pub = $episode['published_at'] ? gmdate(DATE_RSS, strtotime((string) $episode['published_at'] . ' UTC')) : gmdate(DATE_RSS);
-            $enclosure = htmlspecialchars($this->appUrl . '/podcast/' . $token . '/media/' . $episode['public_id'] . '/audio', ENT_XML1);
-            $items .= "<item><title>{$title}</title><guid isPermaLink=\"false\">{$guid}</guid><link>{$link}</link><description>{$desc}</description><pubDate>{$pub}</pubDate><enclosure url=\"{$enclosure}\" length=\"0\" type=\"audio/mpeg\"/></item>";
+        $programme = $this->settings?->get('programme') ?? [];
+        return PodcastFeed::build($this->appUrl, $token, (array) $programme, $this->episodes?->feedItems() ?? []);
+    }
+
+    public function url(string $token): string
+    {
+        return $this->appUrl . '/podcast/' . $token . '/feed.xml';
+    }
+
+    /** Checks the feed that would be served now. @return array{items:int,problems:list<string>} */
+    public function test(): array
+    {
+        $items = $this->episodes?->feedItems() ?? [];
+        $problems = PodcastFeed::problems($this->rss('check'), $this->appUrl);
+        foreach ($items as $item) {
+            foreach (['audio.mp3', $item['art'], 'chapters.json', 'transcript.vtt'] as $kind) {
+                if ($this->episodes->media($item['public_id'], $kind) === null) {
+                    $problems[] = '"' . $item['title'] . '" is missing ' . $kind . '.';
+                }
+            }
         }
-        $self = htmlspecialchars($this->appUrl . '/podcast/' . $token . '/feed.xml', ENT_XML1);
-        $now = gmdate(DATE_RSS);
-        return <<<XML
-<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom">
-<channel>
-<title>{$programme}</title>
-<link>{$this->appUrl}/</link>
-<description>Private daily news programme. Synthetic narration.</description>
-<language>en-GB</language>
-<lastBuildDate>{$now}</lastBuildDate>
-<atom:link href="{$self}" rel="self" type="application/rss+xml"/>
-{$items}
-</channel>
-</rss>
-XML;
+        return ['items' => count($items), 'problems' => $problems];
     }
 }

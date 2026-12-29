@@ -57,9 +57,12 @@ final class PublishService
 
     public function isFixtureRun(int $runId): bool
     {
-        if ($this->adapters->useFixtures()) {
-            return true;
-        }
+        return $this->adapters->useFixtures() || $this->hasFixtureMaterial($runId);
+    }
+
+    /** Whether this run itself holds fixture material, whatever the server's adapter mode. */
+    public function hasFixtureMaterial(int $runId): bool
+    {
         $pdo = $this->db->pdo();
         $stmt = $pdo->prepare(
             "SELECT COUNT(*) FROM artifact_refs r JOIN artifacts a ON a.id = r.artifact_id

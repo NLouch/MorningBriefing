@@ -15,6 +15,7 @@ final class Providers
         'cloudconvert' => ['label' => 'CloudConvert API key', 'adapter' => 'cloudconvert', 'env' => 'CLOUDCONVERT_API_KEY', 'field' => 'api_key'],
         'transloadit_key' => ['label' => 'Transloadit auth key', 'adapter' => 'transloadit', 'env' => 'TRANSLOADIT_KEY', 'field' => 'key'],
         'transloadit_secret' => ['label' => 'Transloadit auth secret', 'adapter' => 'transloadit', 'env' => 'TRANSLOADIT_SECRET', 'field' => 'secret'],
+        'metoffice' => ['label' => 'Met Office API key', 'adapter' => 'metoffice', 'env' => 'METOFFICE_API_KEY', 'field' => 'api_key'],
         'smtp' => ['label' => 'SMTP password', 'adapter' => 'smtp', 'env' => 'SMTP_PASSWORD', 'field' => 'password'],
     ];
 
@@ -31,6 +32,7 @@ final class Providers
         'search' => ['label' => 'Brave Search', 'kind' => 'search', 'adapter' => 'brave', 'credentials' => ['brave'], 'model_key' => null, 'config_model' => null, 'meter' => 'searches', 'unit' => 'searches', 'quantity' => 1000, 'paid' => true],
         'cloudconvert' => ['label' => 'CloudConvert assembly', 'kind' => 'assembler', 'adapter' => 'cloudconvert', 'credentials' => ['cloudconvert'], 'model_key' => null, 'config_model' => null, 'meter' => 'credits', 'unit' => 'credits', 'quantity' => 1000, 'paid' => true],
         'transloadit' => ['label' => 'Transloadit assembly', 'kind' => 'assembler_fallback', 'adapter' => 'transloadit', 'credentials' => ['transloadit_key', 'transloadit_secret'], 'model_key' => null, 'config_model' => null, 'meter' => 'megabytes', 'unit' => 'MB', 'quantity' => 1000, 'paid' => true],
+        'weather' => ['label' => 'Met Office weather', 'kind' => 'weather', 'adapter' => 'metoffice', 'credentials' => ['metoffice'], 'model_key' => null, 'config_model' => null, 'meter' => null, 'unit' => null, 'quantity' => 1, 'paid' => false],
         'smtp' => ['label' => 'SMTP notifications', 'kind' => 'notify', 'adapter' => 'smtp', 'credentials' => ['smtp'], 'model_key' => null, 'config_model' => null, 'meter' => null, 'unit' => null, 'quantity' => 1, 'paid' => false],
     ];
 

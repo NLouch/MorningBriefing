@@ -46,7 +46,21 @@ final class Response
             $this->sendFile();
             return;
         }
-        echo $this->body;
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'HEAD') {
+            echo $this->body;
+        }
+    }
+
+    /** A stored media file with validators, answering 304 when the client copy is current. */
+    public static function media(Request $request, string $path, string $mime, string $sha, string $createdAt, string $cache = 'private, max-age=3600'): self
+    {
+        $etag = '"' . $sha . '"';
+        $modified = gmdate('D, d M Y H:i:s', (int) strtotime($createdAt . ' UTC')) . ' GMT';
+        $headers = ['Content-Type' => $mime, 'ETag' => $etag, 'Last-Modified' => $modified, 'Cache-Control' => $cache, 'X-Content-Type-Options' => 'nosniff'];
+        if ($request->header('If-None-Match') === $etag) {
+            return new self(304, '', $headers);
+        }
+        return new self(200, '', $headers, $path);
     }
 
     /** @return array{0:int,1:int}|false|null Null for the whole file, false when unsatisfiable. */

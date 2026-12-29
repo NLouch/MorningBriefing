@@ -21,6 +21,7 @@ final class ProviderProbe
         'image' => 'Reads the chosen image model on OpenAI. Read-only; starts no generation.',
         'tts' => 'Reads your ElevenLabs account and both presenter voices. Read-only; starts no generation.',
         'cloudconvert' => 'Reads your CloudConvert account. Read-only; starts no generation.',
+        'weather' => 'Fetches one forecast for your weather location. This uses one of the 360 free calls per day.',
         'smtp' => 'Signs in to the SMTP server over TLS without sending mail.',
     ];
 
@@ -55,6 +56,7 @@ final class ProviderProbe
                 'research', 'script', 'image' => $this->openAi($role, $key),
                 'tts' => $this->elevenLabs($key),
                 'cloudconvert' => $this->status($this->get($this->cloudConvertBase() . '/users/me', ['Authorization' => 'Bearer ' . $key])),
+                'weather' => $this->weather($key),
                 'smtp' => $this->smtp($key),
             };
         } catch (\Throwable) {
@@ -131,6 +133,17 @@ final class ProviderProbe
         if ($status === 403) {
             return ['ok' => false, 'message' => 'ElevenLabs refused access. Check whether the key has an IP allowlist that leaves out this server.'];
         }
+        return $this->status($status);
+    }
+
+    /** @return array{ok:bool,message:string} */
+    private function weather(#[\SensitiveParameter] string $key): array
+    {
+        $location = WeatherService::location($this->setup->weather());
+        if ($location === null) {
+            return ['ok' => false, 'message' => 'Save a weather location first.'];
+        }
+        $status = $this->get(\MorningBrief\Infrastructure\Adapters\MetOfficeForecast::BASE_URL . \MorningBrief\Infrastructure\Adapters\MetOfficeForecast::path($location['latitude'], $location['longitude']), ['apikey' => $key, 'Accept' => 'application/json']);
         return $this->status($status);
     }
 

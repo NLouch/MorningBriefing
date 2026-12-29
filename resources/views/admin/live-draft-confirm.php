@@ -29,6 +29,7 @@ $groups = ['research' => 'Research', 'script' => 'Script'];
 <section class="setup-card">
     <h2>What will be written</h2>
     <p><?= count($plan['stories']) ?> included <?= count($plan['stories']) === 1 ? 'story' : 'stories' ?>. Research uses the headlines and excerpts from your feeds. Where a feed gives little text, a short excerpt of the article page is added if the publisher allows it. The draft may be shorter than the <?= (int) $plan['target_minutes'] ?>-minute target.</p>
+    <?php if (isset($plan['weather'])): ?><p>A short weather forecast for <?= $e($plan['weather']['location']['place']) ?> from the Met Office will be added before the sign-off. The forecast uses the free Met Office plan and costs nothing. If it cannot be fetched, the segment is left out.</p><?php endif; ?>
     <?php if ($plan['skipped'] > 0): ?><p class="muted-admin"><?= (int) $plan['skipped'] ?> included <?= $plan['skipped'] === 1 ? 'story is' : 'stories are' ?> left out because of exclusions, missing source text or the limit of <?= \MorningBrief\Application\LiveDraftService::MAX_STORIES ?> stories.</p><?php endif; ?>
     <?php if ($plan['stories'] !== []): ?>
     <ol><?php foreach ($plan['stories'] as $s): ?><li><?= $e($s['title']) ?></li><?php endforeach; ?></ol>

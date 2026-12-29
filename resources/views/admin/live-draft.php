@@ -30,6 +30,12 @@ if ($d !== null || !empty($ld['eligible'])): ?>
             <p class="ok-text">The live draft is ready for review. <a href="#live-audio">Go to review audio</a></p>
         <?php endif; ?>
 
+        <?php $wx = $d['plan']['weather']['result'] ?? null; if ($wx !== null): ?>
+            <p class="muted-admin" id="live-weather"><?= $wx['status'] === 'ok'
+                ? 'Weather for ' . $e($wx['packet']['weather']['place']) . ' included. Powered by Met Office data. Free Met Office plan, no charge.'
+                : 'Weather skipped: ' . $e((string) ($wx['reason'] ?? '')) ?></p>
+        <?php endif; ?>
+
         <?php if (!empty($script['live'])):
             $byChapter = [];
             foreach ($script['segments'] as $seg) { $byChapter[$seg['chapter_id']][] = $seg; }
@@ -58,7 +64,7 @@ if ($d !== null || !empty($ld['eligible'])): ?>
         <?php if ($ld['packets'] !== []): ?>
             <div class="live-draft-block">
                 <h3>Research claims</h3>
-                <?php $omitted = count($d['plan']['stories']) - count($ld['packets']);
+                <?php $omitted = count($d['plan']['stories']) - count(array_filter($ld['packets'], static fn (array $pk): bool => $pk['key'] !== 'weather'));
                 if ($omitted > 0 && $d['stage'] !== 'research'): ?><p class="muted-admin"><?= $omitted ?> <?= $omitted === 1 ? 'story was' : 'stories were' ?> left out because no usable claims were found.</p><?php endif; ?>
                 <?php foreach ($ld['packets'] as $pk): $srcs = array_column($pk['sources'], null, 'source_id'); ?>
                     <article class="live-story">
