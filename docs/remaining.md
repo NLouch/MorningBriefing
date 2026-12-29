@@ -1,17 +1,16 @@
 # Remaining after this slice
 
-This slice adds live-feed runs, which ingest and select real news from Nik’s own feeds and then stop for review. Fixture material and live-feed runs are never published.
+This slice adds provider, voice, pricing and budget setup and a paid-call gate. No paid pipeline stage is switched on, and publication stays blocked.
 
 Still required before release:
 
-- Hostinger PHP 8.3 folder runtime, CLI, cron, database and outbound HTTPS checks with Nik’s login
-- Staging database and `config/local.php` on the server; migrations and owner setup then run from the staging deploy
-- Production cutover from the holding page, after staging login works
-- Staging folder and database
-- Setup wizard for credentials, voices, pricing and budget
-- Scheduled live ingest and live research beyond the manual live-feed run
+- Hostinger CLI, cron, storage limits and outbound HTTPS checks to the chosen providers
+- Install and monitor the recurring scheduler and worker cron on Hostinger
+- Production cutover from the holding page
+- Enter Nik’s real credentials, models, voices, prices and budgets, and run the connection tests
+- Scheduled live ingest and live research through the paid-call gate, with settlement and release of reservations
 - Wider Brave search after credentials, budget and setup
-- Live TTS, generated artwork and its compositor, and verified assembly
+- Live TTS and voice previews, generated artwork and its compositor, and verified assembly
 - Production packaging and validation of audio, artwork, chapters, transcript and the candidate feed
 - Real CloudConvert or Transloadit test job
 - Atomic publication, media range gateway for stored MP3s, Apple Podcasts playback check

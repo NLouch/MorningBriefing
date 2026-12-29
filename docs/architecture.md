@@ -14,6 +14,10 @@ The document root must expose only `public/`. `config/`, `storage/`, `vendor/`, 
 
 Live adapters exist for RSS/Atom, Brave Search, OpenAI research/script/image, ElevenLabs, CloudConvert, Transloadit, Met Office and SMTP. Model IDs are configuration, not code. When keys are absent, or `ADAPTER_MODE=fixture`, fixture adapters are used. Fixture output cannot publish a production edition.
 
+## Provider setup and budget gate
+
+`SetupService` holds provider models, SMTP and CloudConvert options, presenter voices, prices and limits. `CredentialStore` encrypts credentials saved in the newsroom with a separate server key. `PaidCallGate` is the one check a paid call must pass. The pipeline does not use these yet, so no paid stage runs.
+
 ## Audio
 
 On-host FFmpeg is not planned. CloudConvert is the primary assembler and Transloadit is the fallback. Assembly is unverified until a real test job is approved and run.

@@ -42,9 +42,12 @@ final class App
     public PackageService $package;
     public ValidateService $validate;
     public PublishService $publish;
+    public SetupService $setup;
+    public PaidCallGate $gate;
+    private SetupController $setupController;
 
     /** @param array<string, mixed> $config */
-    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null)
+    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null)
     {
         date_default_timezone_set('UTC');
         $this->clock = $clock ?? new Clock();
@@ -81,6 +84,11 @@ final class App
         $this->cleanup = new CleanupService($this->store);
         $this->view = new View($config['paths']['views'], (string) $config['base_path']);
         $this->settings->seedIfEmpty();
+        $credentials = new \MorningBrief\Infrastructure\CredentialStore($this->db, (string) ($config['credentials']['encryption_key'] ?? ''), [(string) $config['key'], (string) $config['backup']['encryption_key']]);
+        $this->setup = new SetupService($this->db, $this->settings, $credentials, $config);
+        $this->gate = new PaidCallGate($this->db, $this->setup, $this->adapters, $this->clock);
+        $probe = $probeFactory !== null ? $probeFactory($this->setup) : new ProviderProbe($this->setup);
+        $this->setupController = new SetupController($this->setup, $this->gate, $probe, $this->audit, $this->view, (string) ($config['base_path'] ?? ''));
     }
 
     public function handle(Request $request): Response
@@ -304,17 +312,18 @@ final class App
         if ($path === '/admin/format' && $method === 'GET') {
             return Response::html($this->view->render('admin/format', $data + ['format' => $this->settings->get('format')], 'admin_layout'));
         }
+        if ($path === '/admin/setup') {
+            return $this->setupController->handle($request, $user, $data);
+        }
         if ($path === '/admin/providers' && $method === 'GET') {
-            return Response::html($this->view->render('admin/providers', $data + ['adapters' => $this->adapters->status()], 'admin_layout'));
+            return Response::html($this->view->render('admin/providers', $data + ['adapters' => $this->adapters->status(), 'overview' => $this->setup->overview()], 'admin_layout'));
         }
         if ($path === '/admin/budgets' && $method === 'GET') {
-            $budgets = $this->db->pdo()->query('SELECT * FROM budgets')->fetchAll();
             $ledger = $this->db->pdo()->query('SELECT * FROM cost_ledger ORDER BY id DESC LIMIT 50')->fetchAll();
-            return Response::html($this->view->render('admin/budgets', $data + ['budgets' => $budgets, 'ledger' => $ledger], 'admin_layout'));
+            return Response::html($this->view->render('admin/budgets', $data + ['budgets' => $this->setup->budgets(), 'spend' => $this->gate->spend(), 'overview' => $this->setup->overview(), 'ledger' => $ledger], 'admin_layout'));
         }
         if ($path === '/admin/voices' && $method === 'GET') {
-            $voices = $this->db->pdo()->query('SELECT * FROM voices')->fetchAll();
-            return Response::html($this->view->render('admin/voices', $data + ['voices' => $voices], 'admin_layout'));
+            return Response::html($this->view->render('admin/voices', $data + ['voices' => $this->setup->voices()], 'admin_layout'));
         }
         if ($path === '/admin/pronunciation' && $method === 'GET') {
             $rules = $this->db->pdo()->query('SELECT * FROM pronunciation_rules')->fetchAll();
@@ -329,7 +338,7 @@ final class App
             return Response::html($this->view->render('admin/feed', $data + ['token' => $this->feed->activeTokenMeta(), 'issued' => $issued], 'admin_layout'));
         }
         if ($path === '/admin/health' && $method === 'GET') {
-            return Response::html($this->view->render('admin/health', $data + ['health' => $this->health->check()], 'admin_layout'));
+            return Response::html($this->view->render('admin/health', $data + ['health' => $this->health->check(), 'overview' => $this->setup->overview(), 'store_problem' => $this->setup->store()->problem()], 'admin_layout'));
         }
         if ($path === '/admin/backups') {
             $created = null;

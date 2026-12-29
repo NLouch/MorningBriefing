@@ -24,7 +24,12 @@ final class BackupService
         }
         $tables = $this->db->pdo()->query('SHOW TABLES')->fetchAll(\PDO::FETCH_COLUMN);
         $dump = ['created_at' => gmdate('c'), 'tables' => []];
+        $dump['excluded_tables'] = ['credentials'];
         foreach ($tables as $table) {
+            if ($table === 'credentials') {
+                // Provider credentials stay out of archives and are re-entered after a restore.
+                continue;
+            }
             $dump['tables'][$table] = $this->db->pdo()->query('SELECT * FROM `' . str_replace('`', '', (string) $table) . '`')->fetchAll();
         }
         $json = json_encode($dump, JSON_UNESCAPED_SLASHES);

@@ -16,6 +16,9 @@ return [
         'user' => 'YOUR_DATABASE_USER',
         'password' => 'YOUR_DATABASE_PASSWORD',
     ],
+    'credentials' => [
+        'encryption_key' => 'GENERATE_A_SEPARATE_CREDENTIAL_KEY',
+    ],
     'backup' => [
         'encryption_key' => 'GENERATE_A_UNIQUE_BACKUP_KEY',
         'offhost_destination' => '',
