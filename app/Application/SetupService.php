@@ -42,7 +42,12 @@ final class SetupService
             return null;
         }
         $configured = $this->configValue($def['adapter'], $def['field']);
-        return $configured !== '' ? $configured : $this->store->reveal($name);
+        $value = $configured !== '' ? $configured : $this->store->reveal($name);
+        if ($value === null || $name === 'smtp') {
+            return $value;
+        }
+        $clean = self::cleanKey($value);
+        return $clean === '' ? $value : $clean;
     }
 
     /** @return array{source:string,saved_at:?string} */
@@ -68,7 +73,15 @@ final class SetupService
         if ($this->configValue($def['adapter'], $def['field']) !== '') {
             throw new \InvalidArgumentException('That credential comes from the server configuration. Change it there.');
         }
-        $value = $name === 'smtp' ? $value : trim($value);
+        if ($name !== 'smtp') {
+            if (!mb_check_encoding($value, 'UTF-8')) {
+                throw new \InvalidArgumentException('Enter a credential without unusual characters.');
+            }
+            $value = self::cleanKey($value);
+            if ($value !== '' && preg_match('/^[\x21-\x7e]+$/D', $value) !== 1) {
+                throw new \InvalidArgumentException('API keys cannot contain spaces or unusual characters. Copy the key again.');
+            }
+        }
         if ($value === '' || preg_match('/[\x00-\x1f\x7f]/', $value) === 1) {
             throw new \InvalidArgumentException('Enter a credential without control characters.');
         }
@@ -77,6 +90,16 @@ final class SetupService
         }
         $this->store->put($name, $value);
         $this->clearValidation($def['adapter']);
+    }
+
+    /** Removes surrounding whitespace, invisible characters and stray quotes from an API key. */
+    public static function cleanKey(#[\SensitiveParameter] string $value): string
+    {
+        if (!mb_check_encoding($value, 'UTF-8')) {
+            return trim($value);
+        }
+        $edge = '[\s\p{Z}\p{Cf}\p{Cc}"\'`\x{2018}-\x{201F}\x{AB}\x{BB}]';
+        return (string) preg_replace('/^' . $edge . '+|' . $edge . '+$/u', '', $value);
     }
 
     public function removeCredential(string $name): bool
