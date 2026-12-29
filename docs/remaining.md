@@ -1,14 +1,14 @@
 # Remaining after this slice
 
-This slice adds provider, voice, pricing and budget setup and a paid-call gate. No paid pipeline stage is switched on, and publication stays blocked.
+This slice adds owner-confirmed OpenAI research and script drafts for live-feed runs. Live audio and publication stay blocked.
 
 Still required before release:
 
 - Hostinger CLI, cron, storage limits and outbound HTTPS checks to the chosen providers
 - Install and monitor the recurring scheduler and worker cron on Hostinger
 - Production cutover from the holding page
-- Enter Nik’s real credentials, models, voices, prices and budgets, and run the connection tests
-- Scheduled live ingest and live research through the paid-call gate, with settlement and release of reservations
+- Review the first real OpenAI live draft on staging
+- Scheduled live ingest
 - Wider Brave search after credentials, budget and setup
 - Live TTS and voice previews, generated artwork and its compositor, and verified assembly
 - Production packaging and validation of audio, artwork, chapters, transcript and the candidate feed

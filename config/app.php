@@ -50,6 +50,8 @@ return [
         'openai' => [
             'api_key' => (string) $env('OPENAI_API_KEY', ''),
             'base_url' => (string) $env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
+            // Ignored outside local and test environments.
+            'mock_url' => (string) $env('OPENAI_MOCK_URL', ''),
             'research_model' => (string) $env('OPENAI_RESEARCH_MODEL', ''),
             'script_model' => (string) $env('OPENAI_SCRIPT_MODEL', ''),
             'image_model' => (string) $env('OPENAI_IMAGE_MODEL', ''),

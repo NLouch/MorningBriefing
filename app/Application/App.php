@@ -44,10 +44,11 @@ final class App
     public PublishService $publish;
     public SetupService $setup;
     public PaidCallGate $gate;
+    public LiveDraftService $liveDraft;
     private SetupController $setupController;
 
     /** @param array<string, mixed> $config */
-    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null)
+    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null, ?\MorningBrief\Infrastructure\Adapters\OpenAiResponses $openai = null)
     {
         date_default_timezone_set('UTC');
         $this->clock = $clock ?? new Clock();
@@ -88,6 +89,7 @@ final class App
         $this->setup = new SetupService($this->db, $this->settings, $credentials, $config);
         $this->gate = new PaidCallGate($this->db, $this->setup, $this->adapters, $this->clock);
         $probe = $probeFactory !== null ? $probeFactory($this->setup) : new ProviderProbe($this->setup);
+        $this->liveDraft = new LiveDraftService($this->db, $this->settings, $this->setup, $this->gate, $openai ?? \MorningBrief\Infrastructure\Adapters\OpenAiResponses::fromConfig($config), $this->audit, $this->clock, $this->logger, (string) $config['key']);
         $this->setupController = new SetupController($this->setup, $this->gate, $probe, $this->audit, $this->view, (string) ($config['base_path'] ?? ''));
     }
 
@@ -238,7 +240,11 @@ final class App
                 'artwork' => $this->artwork->artworkForRun((int) $run['id']),
                 'package' => $this->package->packageForRun((int) $run['id']),
                 'validation' => $this->validate->validationForRun((int) $run['id']),
+                'live_draft' => FeedMode::isLiveFeeds($run) ? $this->liveDraft->view($run) : null,
             ], 'admin_layout'));
+        }
+        if (preg_match('#^/admin/runs/([0-9a-f-]{36})/live-draft(/advance)?$#', $path, $m) === 1) {
+            return $this->liveDraftRoute($request, $user, $data, $m[1], ($m[2] ?? '') !== '');
         }
         if ($path === '/admin/runs' && $request->method === 'POST') {
             return $this->createRun($user);
@@ -623,6 +629,46 @@ final class App
             'artwork' => $run ? $this->artwork->artworkForRun((int) $run['id']) : null,
             'package' => $run ? $this->package->packageForRun((int) $run['id']) : null,
             'validation' => $run ? $this->validate->validationForRun((int) $run['id']) : null,
+            'live_draft' => $live ? $this->liveDraft->view($run) : null,
+        ], 'admin_layout'));
+    }
+
+    /** @param array<string, mixed> $user @param array<string, mixed> $data */
+    private function liveDraftRoute(Request $request, array $user, array $data, string $id, bool $advance): Response
+    {
+        $run = $this->runByPublicId($id);
+        if ($run === null || !FeedMode::isLiveFeeds($run)) {
+            return Response::html($this->view->render('error', $data + ['title' => 'Not available', 'message' => 'Live drafts are only available on live-feed runs.'], 'admin_layout'), 404);
+        }
+        $back = $this->url('/admin/runs/' . $id . '#live-draft');
+        if ($advance) {
+            if ($request->method !== 'POST') {
+                return Response::redirect($back);
+            }
+            $progress = $this->liveDraft->advance($run);
+            return $request->wantsJson() ? Response::json($progress) : Response::redirect($back);
+        }
+        $error = null;
+        if ($request->method === 'POST') {
+            if (($request->post['confirm'] ?? '') !== '1') {
+                $error = 'Tick the box to confirm the spend.';
+            } else {
+                $token = is_string($request->post['plan'] ?? null) ? $request->post['plan'] : '';
+                $result = $this->liveDraft->confirm($run, (int) $user['id'], $token);
+                if ($result['ok']) {
+                    return Response::redirect($back);
+                }
+                $error = $result['error'];
+            }
+        } elseif ($request->method !== 'GET' && $request->method !== 'HEAD') {
+            return Response::redirect($back);
+        }
+        return Response::html($this->view->render('admin/live-draft-confirm', $data + [
+            'run' => $run,
+            'live_feeds' => true,
+            'quote' => $this->liveDraft->quote($run),
+            'error' => $error,
+            'mock' => $this->liveDraft->view($run)['mock'],
         ], 'admin_layout'));
     }
 

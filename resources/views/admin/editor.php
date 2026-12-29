@@ -18,11 +18,12 @@
 <?php else: ?>
     <p>Run <?= $e($run['public_id']) ?> · <?= $e($run['local_date'] ?? '') ?> · <?= $e($run['state']) ?> at <?= $e($run['current_stage'] ?? '') ?>.</p>
     <?php if ($live): ?>
-    <p>Included estimate: <?= (int) $estimated_seconds ?> seconds. Manual include, exclude and reorder are stored as audit events. Hard exclusions and spoiler rules still win. <a href="<?= $e($url('/admin/runs/' . $run['public_id'])) ?>">Open run inspector</a></p>
+    <p>Included estimate: <?= (int) $estimated_seconds ?> seconds. <?php if (empty($live_draft['draft'])): ?>Manual include, exclude and reorder are stored as audit events. Hard exclusions and spoiler rules still win.<?php endif; ?> <a href="<?= $e($url('/admin/runs/' . $run['public_id'])) ?>">Open run inspector</a></p>
     <?php else: ?>
     <p>Included estimate: <?= (int) $estimated_seconds ?> seconds. Manual include, exclude and reorder are stored as audit events. Hard exclusions still win. Fixture material is never published.</p>
     <?php include __DIR__ . '/fixture-preview.php'; ?>
     <?php endif; ?>
+    <?php if ($live): ?><?php include __DIR__ . '/live-draft.php'; ?><?php endif; ?>
     <ol class="studio-list">
     <?php foreach ($cards as $card): ?>
         <li class="studio-card">
@@ -40,7 +41,7 @@
             <?php if ($live && !empty($card['summary'])): ?>
                 <p class="live-summary"><?= $e($card['summary']) ?></p>
             <?php endif; ?>
-            <?php if (!empty($card['claims'])): ?>
+            <?php if (!$live && !empty($card['claims'])): ?>
                 <h3>Research claims</h3>
                 <ul class="plain">
                     <?php foreach ($card['claims'] as $claim): ?>
@@ -64,6 +65,7 @@
                     </li>
                 <?php endforeach; ?>
             </ul>
+            <?php if (!empty($live_draft['draft'])): ?><p class="muted-admin">Stories are fixed for this live draft.</p><?php else: ?>
             <div class="studio-actions">
                 <form method="post">
                     <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
@@ -84,11 +86,12 @@
                     <button type="submit" class="text-btn">Move down</button>
                 </form>
             </div>
+            <?php endif; ?>
         </li>
     <?php endforeach; ?>
     </ol>
 <?php endif; ?>
-<?php if (!empty($script['segments'])): ?>
+<?php if (!$live && !empty($script['segments'])): ?>
     <h2>Fixture script</h2>
     <p class="notice-admin">This script is synthetic test material. It repeats stored claims only, and it cannot become a published edition.</p>
     <?php foreach ($script['segments'] as $segment): ?>

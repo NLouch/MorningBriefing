@@ -205,6 +205,11 @@ final class SelectionService
         if ($row === false) {
             return ['ok' => false, 'error' => 'That selection is not part of this run.'];
         }
+        $draft = $this->db->pdo()->prepare('SELECT id FROM live_drafts WHERE run_id = ?');
+        $draft->execute([$runId]);
+        if ($draft->fetchColumn() !== false) {
+            return ['ok' => false, 'error' => 'Stories are fixed once a live draft has been confirmed.'];
+        }
         if ($action === 'include') {
             $story = $this->storyText((int) $row['story_id']);
             $blocked = $this->exclusions->evaluate($story, $this->settings->exclusions());

@@ -16,7 +16,7 @@ Live adapters exist for RSS/Atom, Brave Search, OpenAI research/script/image, El
 
 ## Provider setup and budget gate
 
-`SetupService` holds provider models, SMTP and CloudConvert options, presenter voices, prices and limits. `CredentialStore` encrypts credentials saved in the newsroom using AES-256-GCM and a separate server key from configuration when usable or from the private `config/credentials.key` file. `PaidCallGate` is the one check a paid call must pass. The pipeline does not use these yet, so no paid stage runs.
+`SetupService` holds provider models, SMTP and CloudConvert options, presenter voices, prices and limits. `CredentialStore` encrypts credentials saved in the newsroom using AES-256-GCM and a separate server key from configuration when usable or from the private `config/credentials.key` file. `PaidCallGate` is the one check a paid call must pass. The only paid work is an owner-confirmed live draft, which reserves through `reserveLiveDraft()`, and `settle()` and `release()` close the reservation.
 
 ## Audio
 
@@ -28,7 +28,7 @@ Enabled feeds are ingested before any wider search. Fixture mode reads labelled 
 
 ## Live-feed runs
 
-`runs.feed_mode` records when a run is queued whether it is a fixture, standard or live-feed run. A live-feed run is started by hand, reads only enabled real RSS and Atom feeds through `AdapterFactory::liveFeed()`, and stops after selection in `awaiting_approval`. Research and every later stage are refused for it. Feed fetches are guarded against SSRF on each redirect, limited in size and time, and share a 12-second budget. Fixture and real articles are selected separately.
+`runs.feed_mode` records when a run is queued whether it is a fixture, standard or live-feed run. A live-feed run is started by hand, reads only enabled real RSS and Atom feeds through `AdapterFactory::liveFeed()`, and stops after selection in `awaiting_approval`. The worker refuses research and every later stage for it. `LiveDraftService` separately runs confirmed OpenAI research and scripting through background Responses API calls, driven by polling from the newsroom page, and stops before synthesis. Feed fetches are guarded against SSRF on each redirect, limited in size and time, and share a 12-second budget. Fixture and real articles are selected separately.
 
 ## Publication
 

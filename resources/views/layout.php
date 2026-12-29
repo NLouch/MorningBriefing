@@ -17,10 +17,12 @@
         <a href="<?= $e($url('/feed')) ?>" <?= ($nav ?? '') === 'feed' ? 'aria-current="page"' : '' ?>>Feed setup</a>
         <a href="<?= $e($url('/admin')) ?>">Newsroom</a>
     </nav>
+    <?php if (isset($csrf)): ?>
     <form method="post" action="<?= $e($url('/logout')) ?>">
         <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
         <button class="text-btn" type="submit">Sign out</button>
     </form>
+    <?php endif; ?>
 </header>
 <?php if (!empty($demo)): ?>
     <p class="banner" role="status">Demo or fixture mode. Nothing here is a published production edition.</p>

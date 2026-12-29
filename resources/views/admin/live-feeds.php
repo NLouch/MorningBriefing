@@ -10,7 +10,7 @@
 <section class="live-feeds" aria-label="Live-feed run">
     <p class="live-kicker">Live-feed run · real news</p>
     <h2>Real stories from your feeds</h2>
-    <p>This run only goes as far as selection. It ingests your enabled news feeds, then clusters and scores their stories. No paid research, audio or publication runs and no episode is created.</p>
+    <p>This run only goes as far as selection on its own. It ingests your enabled news feeds, then clusters and scores their stories without spending. Paid OpenAI research and scripting run only after you confirm them. Audio and publication stay off and no episode is created.</p>
     <?php if ($cutoff !== null): ?>
         <p class="muted-admin">News cutoff for this run: <?= $e($cutoff->format('D j M Y H:i')) ?> UK time. <?= $earlyCutoff
             ? 'It was started before the day\'s scheduled cutoff, so it covers the lookback window up to when it was started.'
