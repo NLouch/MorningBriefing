@@ -56,6 +56,7 @@ final class App
     private ScheduleController $scheduleController;
     private SetupController $setupController;
     private SettingsController $settingsController;
+    private AccountController $accountController;
 
     /** @param array<string, mixed> $config */
     public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null, ?\MorningBrief\Infrastructure\Adapters\OpenAiResponses $openai = null, ?\MorningBrief\Infrastructure\Adapters\ElevenLabsSpeech $speech = null, ?\MorningBrief\Infrastructure\Adapters\CloudConvertMastering $cloud = null, ?\MorningBrief\Infrastructure\Adapters\MetOfficeForecast $forecast = null, ?\MorningBrief\Infrastructure\Adapters\SmtpMailer $mailer = null)
@@ -115,6 +116,7 @@ final class App
         $this->automation = new AutomationService($this->db, $this->settings, $this->setup, $this->schedules, $this->gate, $this->worker, $this->ingest, $this->liveDraft, $this->liveAudio, $this->finish, $this->episodes, $this->notifications, $this->audit, $this->clock, $this->logger, (string) $config['key']);
         $this->scheduleController = new ScheduleController($this->schedules, $this->automation, $this->notifications, $this->setup, $this->settings, $this->audit, $this->view, (string) ($config['base_path'] ?? ''), (string) $config['root']);
         $this->setupController = new SetupController($this->setup, $this->gate, $probe, $this->audit, $this->view, (string) ($config['base_path'] ?? ''));
+        $this->accountController = new AccountController($this->auth, $this->audit, $this->view, (string) ($config['base_path'] ?? ''), (string) $config['session']['name']);
     }
 
     private function font(): string
@@ -468,6 +470,9 @@ final class App
         if ($path === '/admin/audit' && $method === 'GET') {
             $events = $this->db->pdo()->query('SELECT * FROM audit_events ORDER BY id DESC LIMIT 100')->fetchAll();
             return Response::html($this->view->render('admin/audit', $data + ['events' => $events], 'admin_layout'));
+        }
+        if ($path === AccountController::PAGE) {
+            return $this->accountController->handle($request, $user, $data);
         }
         if ($path === '/admin/feedback' && $method === 'GET') {
             $rows = $this->db->pdo()->query('SELECT * FROM feedback ORDER BY id DESC LIMIT 100')->fetchAll();

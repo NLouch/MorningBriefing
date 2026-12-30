@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This slice adds custom scheduled runs, cron-driven automatic production of live episodes, background feed collection, story memory across runs, email notifications and clearer CloudConvert errors.
+This slice lets the owner change the newsroom username and password from `/admin/account`. The current password is required. Other sessions are signed out after a successful change.
 
 Still required before release:
 

@@ -43,6 +43,7 @@ final class AdminUi
             'providers' => ['/admin/providers', 'Providers', 'cubes'],
             'backups' => ['/admin/backups', 'Backups', 'box-archive'],
             'audit' => ['/admin/audit', 'Audit log', 'list-check'],
+            'account' => ['/admin/account', 'Account', 'user-gear'],
         ]],
     ];
 
