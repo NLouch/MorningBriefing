@@ -5,7 +5,7 @@
 <section class="card setup-card action-card">
     <div>
         <h2><?= AdminUi::icon('shield-halved') ?> Local backup</h2>
-        <p class="muted-admin mb-0">A local encrypted backup can be created here. Off-host disaster recovery is deferred and is not claimed.</p>
+        <p class="muted-admin mb-0">Creates an encrypted copy of the newsroom data on this Hostinger account. Backups stay here; there is no separate off-host copy.</p>
     </div>
     <form method="post">
         <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">

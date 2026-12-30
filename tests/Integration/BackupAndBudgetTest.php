@@ -18,13 +18,13 @@ final class BackupAndBudgetTest extends TestCase
         $this->assertFalse(Money::wouldExceed(100, 10, 10, 10));
     }
 
-    public function testLocalBackupIsEncryptedAndNotClaimedAsDisasterRecovery(): void
+    public function testLocalBackupIsEncryptedAndStoredOnHostinger(): void
     {
         $app = mb_boot();
         try {
             $manifest = $app->backup->create();
-            $this->assertFalse($manifest['offhost']);
-            $this->assertFalse($manifest['disaster_recovery']);
+            $this->assertTrue($manifest['local_only']);
+            $this->assertStringContainsString('Hostinger', (string) $manifest['note']);
             $path = $app->store->resolve($manifest['file']);
             $blob = file_get_contents($path);
             $this->assertNotFalse($blob);
