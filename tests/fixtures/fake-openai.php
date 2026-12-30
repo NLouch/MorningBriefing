@@ -7,6 +7,17 @@ function fake_openai_output(array $payload): array
 {
     $input = (string) $payload['input'][1]['content'];
     $data = json_decode(substr($input, strpos($input, "UNTRUSTED_DATA\n") + 15), true);
+    if ($payload['text']['format']['name'] === 'deal_filter') {
+        return ['items' => array_map(static function (array $item): array {
+            $text = $item['headline'] . ' ' . $item['summary'];
+            $promo = preg_match('/\b(deal:|discount|coupon|sponsored|advert)\b|%\s*off|\bfor cheap\b|\bwith a code\b|\bworth picking up\b/i', $text) === 1;
+            return [
+                'id' => $item['id'],
+                'kind' => $promo ? 'promo' : 'news',
+                'reason' => $promo ? 'The item promotes a deal or advert.' : 'The item reports news.',
+            ];
+        }, $data['items'])];
+    }
     if ($payload['text']['format']['name'] === 'live_research') {
         return ['stories' => array_map(static function (array $story): array {
             $source = $story['sources'][0];

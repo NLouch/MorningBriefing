@@ -32,6 +32,7 @@ final class WorkerService
         private readonly ValidateService $validate,
         private readonly PublishService $publish,
         private readonly string $owner = 'worker',
+        private readonly ?DealFilterService $deals = null,
     ) {
     }
 
@@ -84,7 +85,8 @@ final class WorkerService
                    AND r.state IN ('queued', 'running', 'waiting_retry')"
                    . ($allowLiveIngest ? '' : " AND NOT (r.feed_mode = 'live_feeds' AND s.stage_key = 'ingest')")
                    . ($runId === null ? '' : ' AND r.id = ' . $runId)
-                   . " AND NOT EXISTS (SELECT 1 FROM automatic_runs a WHERE a.run_id = r.id AND a.cutoff_at > '" . $this->clock->nowUtc()->format('Y-m-d H:i:s.u') . "')" . "
+                   . " AND NOT EXISTS (SELECT 1 FROM automatic_runs a WHERE a.run_id = r.id AND a.cutoff_at > '" . $this->clock->nowUtc()->format('Y-m-d H:i:s.u') . "')"
+                   . " AND NOT (r.feed_mode = 'live_feeds' AND s.stage_key = 'select' AND EXISTS (SELECT 1 FROM deal_filters df WHERE df.run_id = r.id AND df.state NOT IN ('done', 'skipped')))" . "
                  ORDER BY s.id ASC
                  LIMIT 1
                  FOR UPDATE"
@@ -154,6 +156,12 @@ final class WorkerService
      */
     private function executeLiveFeeds(array $unit, string $stage): void
     {
+        if ($stage === 'select' && $this->deals !== null && $this->deals->beforeSelect((int) $unit['run_id']) === 'wait') {
+            $this->db->pdo()->prepare('UPDATE stage_runs SET state = ?, lease_token = NULL, lease_until = NULL, progress_json = ? WHERE id = ? AND lease_token = ?')
+                ->execute(['pending', json_encode(['note' => 'Waiting for the deal and advert filter.', 'feed_mode' => FeedMode::LIVE_FEEDS], JSON_UNESCAPED_SLASHES), $unit['id'], $unit['lease_token']]);
+            $this->db->pdo()->prepare('UPDATE runs SET heartbeat_at = ?, current_stage = ? WHERE id = ?')->execute([$this->db->now(), 'select', $unit['run_id']]);
+            return;
+        }
         $result = match ($stage) {
             'plan' => $this->plan($unit),
             'ingest' => $this->ingest($unit),

@@ -19,6 +19,8 @@ final class SelectionService
 {
     public const RANKING_VERSION = 'ranking-v1';
 
+    private ?DealFilterService $deals = null;
+
     public function __construct(
         private readonly Database $db,
         private readonly SettingsService $settings,
@@ -28,6 +30,58 @@ final class SelectionService
         private readonly Exclusions $exclusions = new Exclusions(),
         private readonly ArticleWindow $window = new ArticleWindow(),
     ) {
+    }
+
+    public function setDealFilter(DealFilterService $deals): void
+    {
+        $this->deals = $deals;
+    }
+
+    /**
+     * Live articles selection would consider, before the deal filter.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function liveEligible(int $runId): array
+    {
+        [$window, $feedMode] = $this->windowFor($runId);
+        if ($feedMode !== FeedMode::LIVE_FEEDS) {
+            return [];
+        }
+        $articles = $this->candidateArticles($window['start'], $window['cutoff'], $feedMode);
+        $articles = array_values(array_filter($articles, static fn (array $a): bool => $a['published_at'] !== null));
+        $articles = CandidateSampler::sample($articles, $window['start'], $window['cutoff']);
+        $rules = $this->settings->exclusions();
+        $eligible = [];
+        foreach ($articles as $article) {
+            $meta = json_decode((string) ($article['metadata_json'] ?? '{}'), true) ?: [];
+            if (!empty($meta['date_unverified'])) {
+                continue;
+            }
+            if ($this->exclusions->evaluate($article['title'] . ' ' . ($article['allowed_excerpt'] ?? ''), $rules)['blocked']) {
+                continue;
+            }
+            $eligible[] = $article;
+        }
+        return $eligible;
+    }
+
+    /** @return array{0: array{start:\DateTimeImmutable,cutoff:\DateTimeImmutable}, 1: string, 2: \DateTimeImmutable} */
+    private function windowFor(int $runId): array
+    {
+        $edition = $this->editionForRun($runId);
+        $lookback = $this->settings->get('lookback') ?? [];
+        $cutoff = new \DateTimeImmutable((string) $edition['cutoff_at'], new \DateTimeZone('UTC'));
+        $auto = ScheduleService::automaticFor($this->db, $runId);
+        $window = $auto !== null
+            ? $this->window->resolve($cutoff, null, (int) $auto['hours_back'], (int) $auto['hours_back'])
+            : $this->window->resolve(
+                $cutoff,
+                $this->lastSuccessfulCutoff(),
+                (int) ($lookback['first_run_hours'] ?? 24),
+                (int) ($lookback['catch_up_cap_hours'] ?? 72),
+            );
+        return [$window, (string) $edition['feed_mode'], $cutoff];
     }
 
     /**
@@ -44,21 +98,11 @@ final class SelectionService
             return ['state' => 'succeeded', 'progress' => ['note' => 'Selection already stored for this run.', 'clusters' => $already]];
         }
 
-        $edition = $this->editionForRun($runId);
-        $lookback = $this->settings->get('lookback') ?? [];
-        $cutoff = new \DateTimeImmutable((string) $edition['cutoff_at'], new \DateTimeZone('UTC'));
+        [$window, $feedMode, $cutoff] = $this->windowFor($runId);
         $auto = ScheduleService::automaticFor($this->db, $runId);
-        $window = $auto !== null
-            ? $this->window->resolve($cutoff, null, (int) $auto['hours_back'], (int) $auto['hours_back'])
-            : $this->window->resolve(
-                $cutoff,
-                $this->lastSuccessfulCutoff(),
-                (int) ($lookback['first_run_hours'] ?? 24),
-                (int) ($lookback['catch_up_cap_hours'] ?? 72),
-            );
-        $feedMode = (string) $edition['feed_mode'];
         $live = $feedMode === FeedMode::LIVE_FEEDS;
         $articles = $this->candidateArticles($window['start'], $window['cutoff'], $feedMode);
+        $available = count($articles);
         if ($live) {
             $articles = array_values(array_filter($articles, static fn (array $a): bool => $a['published_at'] !== null));
             $available = count($articles);
@@ -77,6 +121,19 @@ final class SelectionService
                 continue;
             }
             $eligible[] = $article;
+        }
+        $filtered = [];
+        if ($live && $this->deals !== null) {
+            $promos = $this->deals->promoMap($runId);
+            $kept = [];
+            foreach ($eligible as $article) {
+                if (isset($promos[(int) $article['id']])) {
+                    $filtered[] = $article + ['filter_reason' => $promos[(int) $article['id']]];
+                    continue;
+                }
+                $kept[] = $article;
+            }
+            $eligible = $kept;
         }
 
         $clusters = $this->clustering->cluster($eligible);
@@ -159,6 +216,31 @@ final class SelectionService
             ]);
         }
 
+        foreach ($filtered as $article) {
+            $cluster = [
+                'title' => (string) $article['title'],
+                'fingerprint' => hash('sha256', FeedMode::LIVE_FEEDS . ':promo:' . $article['id']),
+                'articles' => [$article],
+                'mapped_topic_ids' => $sourceTopics[(int) ($article['source_id'] ?? 0)] ?? [],
+            ];
+            $story = $this->persistStory($cluster, $runId, $topicRows, true);
+            $score = $this->scoreCluster($cluster, $story, $topicRows, $window['cutoff']);
+            $reason = 'Filtered as a deal or advert: ' . (string) $article['filter_reason'];
+            $this->db->pdo()->prepare(
+                'INSERT INTO selections (run_id, story_id, included, score, score_breakdown_json, `rank`, reason_json, classification, target_seconds, manual_override, version)
+                 VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 1)'
+            )->execute([
+                $runId,
+                $story['id'],
+                $score['score'],
+                json_encode($score['breakdown'], JSON_UNESCAPED_SLASHES),
+                $rank++,
+                json_encode(['reasons' => [$reason], 'ranking_version' => self::RANKING_VERSION, 'topics' => $score['topics'], 'deal_filter' => true], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
+                'promo',
+                $score['target_seconds'],
+            ]);
+        }
+
         $sourceGap = $includedCount > 0 && count($sourcesUsed) <= 1;
         if ($live) {
             $note = count($clusters) === 0
@@ -169,6 +251,9 @@ final class SelectionService
             }
             if ($includedCount === 0 && count($clusters) > $memoryCounts['unchanged']) {
                 $note .= ' Enable a topic, or map your feeds to an enabled topic, to auto-select stories.';
+            }
+            if ($filtered !== []) {
+                $note .= ' ' . count($filtered) . ' item' . (count($filtered) === 1 ? ' was' : 's were') . ' filtered as deals or adverts.';
             }
             return ['state' => 'succeeded', 'progress' => [
                 'clusters' => count($clusters),
@@ -181,6 +266,7 @@ final class SelectionService
                 'available' => $available,
                 'unchanged' => $memoryCounts['unchanged'],
                 'updates' => $memoryCounts['update'],
+                'filtered' => count($filtered),
                 'feed_mode' => FeedMode::LIVE_FEEDS,
                 'note' => mb_substr($note, 0, 255),
             ]];

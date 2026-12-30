@@ -29,7 +29,19 @@
 <?php if (!empty($error)): ?>
     <p class="alert alert-danger error" role="alert"><?= $e($errors[$error] ?? $error) ?></p>
 <?php endif; ?>
-<?php if (($saved ?? '') === 'added'): ?><p class="alert alert-success" role="status" data-toast>Source added.</p><?php elseif (($saved ?? '') === 'updated'): ?><p class="alert alert-success" role="status" data-toast>Source updated.</p><?php endif; ?>
+<?php if (($saved ?? '') === 'added'): ?><p class="alert alert-success" role="status" data-toast>Source added.</p><?php elseif (($saved ?? '') === 'updated'): ?><p class="alert alert-success" role="status" data-toast>Source updated.</p><?php elseif (($saved ?? '') === 'filter'): ?><p class="alert alert-success" role="status" data-toast>Deal filter saved.</p><?php endif; ?>
+
+<section class="card setup-card">
+<h2><i class="fa-solid fa-filter" aria-hidden="true"></i> Filter out anything like deals or adverts</h2>
+<p>Some feeds, such as Neowin, mix genuine news with deals, discounts, sponsored posts and adverts. Those items are hard to catch with categories or keyword rules. When this filter is on, a live-feed run asks the research model to classify each candidate from its headline and feed summary before selection. Product launches, reviews, company announcements, and news that a price changed or stayed the same stay in. The filter is off until you turn it on. A manual run shows the estimated cost and waits for you to confirm. An automatic run may classify only when automatic runs are enabled, and only within your budget.</p>
+<form method="post" class="stack">
+    <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
+    <input type="hidden" name="save_deal_filter" value="1">
+    <label class="check"><input class="form-check-input" type="checkbox" name="deal_filter_enabled" value="1" <?= !empty($deal_filter['enabled']) ? 'checked' : '' ?>> <span>Filter out anything like deals or adverts on every feed that follows this setting</span></label>
+    <label>Classification model <input class="form-control" name="deal_filter_model" maxlength="80" value="<?= $e((string) ($deal_filter['model'] ?? '')) ?>" placeholder="<?= $e((string) ($research_model ?: 'research model')) ?>"><small class="form-text">Leave blank to use the research model<?= ($research_model ?? '') !== '' ? ' (' . $e((string) $research_model) . ')' : '' ?>. The estimate uses the research price stored in setup.</small></label>
+    <button class="btn btn-primary" type="submit">Save deal filter</button>
+</form>
+</section>
 
 <div class="row g-4">
 <div class="col-xl-7">
@@ -40,6 +52,7 @@
     <div class="field-row"><label>Feed URL <input class="form-control" name="url" type="url" required maxlength="500" placeholder="https://publisher.example/rss.xml"><small class="form-text">A public RSS or Atom address.</small></label>
     <label>Publisher name <input class="form-control" name="publisher" maxlength="120"><small class="form-text">Optional. Defaults to the website name.</small></label></div>
     <?php $topicPicker([]); ?>
+    <label>Deal filter <select class="form-select" name="deal_filter"><option value="inherit">Follow the setting above</option><option value="on">Always filter this feed</option><option value="off">Never filter this feed</option></select><small class="form-text">Use Always filter for a feed such as Neowin when the global setting is off.</small></label>
     <label class="check"><input class="form-check-input" type="checkbox" name="enabled" value="1"> <span>Enable this feed now</span></label>
     <button class="btn btn-primary" type="submit">Add source</button>
 </form>
@@ -90,6 +103,8 @@
                 $mapped = $source_topics[$id] ?? [];
                 $isFixture = \MorningBrief\Domain\Pipeline\FeedMode::isFixtureHost((string) $source['normalized_url']);
                 $on = (int) $source['enabled'] === 1;
+                $filterMode = (string) ($source['deal_filter'] ?? '');
+                $filterLabel = $filterMode === 'on' ? 'always filtered' : ($filterMode === 'off' ? 'never filtered' : (!empty($deal_filter['enabled']) ? 'filtered with the global setting' : 'not filtered'));
             ?>
             <li class="card source-card<?= $on ? ' is-on' : '' ?>" data-source="<?= $id ?>">
                 <header>
@@ -99,6 +114,7 @@
                 </header>
                 <p class="muted-admin">Health <?= \MorningBrief\Http\AdminUi::badge((string) $source['health']) ?> · Last fetch <?= $e(isset($source['last_fetch_at']) ? substr((string) $source['last_fetch_at'], 0, 16) . ' UTC' : 'Never') ?></p>
                 <p>Topics: <?= $e($mapped === [] ? 'none mapped' : implode(', ', array_map(static fn (int $t): string => (string) ($topicNames[$t] ?? ''), $mapped))) ?></p>
+                <p class="muted-admin">Deal filter: <?= $e($filterLabel) ?></p>
                 <div class="page-actions">
                     <form method="post">
                         <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
@@ -119,6 +135,7 @@
                         <label>Feed URL <input class="form-control" name="url" type="url" required maxlength="500" value="<?= $e($source['normalized_url']) ?>"><small class="form-text">A public RSS or Atom address.</small></label>
                         <label>Publisher name <input class="form-control" name="publisher" maxlength="120" value="<?= $e((string) $source['publisher']) ?>"><small class="form-text">The name shown for this source.</small></label>
                         <?php $topicPicker($mapped); ?>
+                        <label>Deal filter <select class="form-select" name="deal_filter"><option value="inherit" <?= $filterMode === '' ? 'selected' : '' ?>>Follow the setting above</option><option value="on" <?= $filterMode === 'on' ? 'selected' : '' ?>>Always filter this feed</option><option value="off" <?= $filterMode === 'off' ? 'selected' : '' ?>>Never filter this feed</option></select></label>
                         <label class="check"><input class="form-check-input" type="checkbox" name="enabled" value="1" <?= $on ? 'checked' : '' ?>> <span>Enabled</span></label>
                         <button class="btn btn-primary" type="submit">Save source</button>
                     </form>

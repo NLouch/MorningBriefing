@@ -49,6 +49,18 @@ final class PaidCallGate
         return $this->reserveWith($role, $runId, $requestKey, $proposedMicros, null);
     }
 
+    /** Readiness preview for confirming the deal filter on a live-feed run. It never authorises a call. */
+    public function previewDealFilter(int $runId, int $micros): array
+    {
+        return $this->evaluate('research', $runId, $micros, false, 'filter');
+    }
+
+    /** Reserves one sized classification call of a deal filter the owner has confirmed for this run. */
+    public function reserveDealFilter(int $runId, int $filterId, string $requestKey, int $micros): array
+    {
+        return $this->reserveWith('research', $runId, $requestKey, $micros, $filterId, 'filter');
+    }
+
     private function reserveWith(string $role, int $runId, string $requestKey, ?int $proposedMicros, ?int $draftId, bool|string $audio = false): array
     {
         $pdo = $this->db->pdo();
@@ -128,10 +140,13 @@ final class PaidCallGate
 
     private function checkDraft(string $role, int $runId, int $draftId, int $micros, bool|string $audio): array
     {
-        $table = $audio === 'finish' ? 'live_finishes' : ($audio ? 'live_audio' : 'live_drafts');
+        $table = $audio === 'finish' ? 'live_finishes' : ($audio === 'filter' ? 'deal_filters' : ($audio ? 'live_audio' : 'live_drafts'));
         $stmt = $this->db->pdo()->prepare("SELECT ceiling_micros, spent_before_micros FROM {$table} WHERE id = ? AND run_id = ? AND state = 'active' FOR UPDATE");
         $stmt->execute([$draftId, $runId]);
         $draft = $stmt->fetch();
+        if ($draft === false && $audio === 'filter') {
+            return ['allowed' => false, 'reasons' => ['filter_unconfirmed' => 'The deal filter was not confirmed for this run.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
+        }
         if ($draft === false && $audio === 'finish') {
             return ['allowed' => false, 'reasons' => ['finish_unconfirmed' => 'Finishing was not confirmed for this run.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
         }
@@ -141,11 +156,11 @@ final class PaidCallGate
         if ($draft === false) {
             return ['allowed' => false, 'reasons' => ['draft_unconfirmed' => 'Live research and scripting were not confirmed for this run.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
         }
-        $decision = $this->evaluate($role, $runId, $micros, false, $audio === 'finish' ? 'finish' : ($audio ? 'audio' : true));
+        $decision = $this->evaluate($role, $runId, $micros, false, $audio === 'finish' ? 'finish' : ($audio === 'filter' ? 'filter' : ($audio ? 'audio' : true)));
         $spend = $this->spend($runId);
         $used = $spend['committed'] + $spend['reserved'] - (int) $draft['spent_before_micros'];
         if ($micros < 1 || $used + $micros > (int) $draft['ceiling_micros']) {
-            $decision['reasons']['draft_ceiling'] = $audio === 'finish' ? 'This call would go over the amount confirmed for finishing this episode.' : ($audio ? 'This call would go over the amount confirmed for this audio.' : 'This call would go over the amount confirmed for this draft.');
+            $decision['reasons']['draft_ceiling'] = $audio === 'finish' ? 'This call would go over the amount confirmed for finishing this episode.' : ($audio === 'filter' ? 'This call would go over the amount confirmed for this deal filter.' : ($audio ? 'This call would go over the amount confirmed for this audio.' : 'This call would go over the amount confirmed for this draft.'));
             $decision['allowed'] = false;
         }
         return $decision;
@@ -224,7 +239,7 @@ final class PaidCallGate
     private function evaluate(string $role, ?int $runId, ?int $proposedMicros, bool $dryRun, bool|string $liveDraft = false): array
     {
         $def = Providers::ROLES[$role] ?? null;
-        $allowedRoles = match ($liveDraft) { 'audio' => ['tts'], 'finish' => ['cloudconvert', 'image'], default => ['research', 'script'] };
+        $allowedRoles = match ($liveDraft) { 'audio' => ['tts'], 'finish' => ['cloudconvert', 'image'], 'filter' => ['research'], default => ['research', 'script'] };
         if ($def === null || !$def['paid'] || ($liveDraft && !in_array($role, $allowedRoles, true))) {
             return ['allowed' => false, 'reasons' => ['unknown_provider' => 'This is not a paid provider.'], 'estimate_micros' => null, 'warning' => false, 'pricing_version' => null];
         }
@@ -242,7 +257,7 @@ final class PaidCallGate
             }
             if ($liveDraft) {
                 if ($mode !== FeedMode::LIVE_FEEDS) {
-                    $reasons['run_mode'] = 'Only live-feed runs can make a confirmed live draft.';
+                    $reasons['run_mode'] = $liveDraft === 'filter' ? 'Only live-feed runs can use the deal filter.' : 'Only live-feed runs can make a confirmed live draft.';
                 }
             } elseif ($mode !== FeedMode::STANDARD) {
                 $reasons['run_mode'] = 'Fixture and live-feed runs never make paid calls.';
