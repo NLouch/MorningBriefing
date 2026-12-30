@@ -40,6 +40,7 @@ final class ProviderSetupTest extends TestCase
     protected function tearDown(): void
     {
         $this->reset();
+        mb_close_db($this->app->db);
     }
 
     private function reset(): void

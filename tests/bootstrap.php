@@ -15,3 +15,10 @@ foreach ($tables as $table) {
 }
 $pdo->exec('SET FOREIGN_KEY_CHECKS=1');
 (new MorningBrief\Infrastructure\Migrator($pdo, $config['paths']['migrations']))->migrate();
+$db->close();
+
+/** Drop a test database connection so the suite does not exhaust MariaDB. */
+function mb_close_db(?MorningBrief\Infrastructure\Database $db): void
+{
+    $db?->close();
+}

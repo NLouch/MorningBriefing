@@ -23,6 +23,11 @@ final class IngestAndSelectTest extends TestCase
         }
     }
 
+    protected function tearDown(): void
+    {
+        mb_close_db($this->app->db);
+    }
+
     public function testFixtureIngestSelectsStoriesAndDoesNotPublish(): void
     {
         $now = $this->app->db->now();
@@ -318,6 +323,7 @@ final class IngestAndSelectTest extends TestCase
         $this->assertSame('artwork', $run['current_stage']);
         $this->assertNull($this->app->artwork->artworkForRun($runId));
         $this->assertSame('blocked', $live->artwork->artwork($unit)['state']);
+        mb_close_db($live->db);
 
         // Staging runs stopped here by earlier code carry blocked_artwork.
         $pdo->exec("UPDATE runs SET error_code = 'blocked_artwork' WHERE id = {$runId}");
@@ -442,6 +448,7 @@ final class IngestAndSelectTest extends TestCase
         $pdo->exec("UPDATE runs SET state = 'queued', error_code = NULL, current_stage = 'package' WHERE id = {$runId}");
         $live = mb_boot(['mode' => 'production', 'adapter_mode' => 'live']);
         $live->worker->run(5);
+        mb_close_db($live->db);
         $this->assertSame('package_unverified', $pdo->query('SELECT error_code FROM runs WHERE id = ' . $runId)->fetchColumn());
         $this->assertNull($this->app->package->packageForRun($runId));
 
@@ -518,6 +525,7 @@ final class IngestAndSelectTest extends TestCase
         $this->assertSame(0, (int) $pdo->query("SELECT COUNT(*) FROM stage_runs WHERE stage_key = 'notify'")->fetchColumn());
         $this->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM episodes')->fetchColumn());
         $this->assertStringNotContainsString('Fixture briefing', $this->app->feed->rss('unused'));
+        mb_close_db($live->db);
     }
 
     public function testFixtureRunBeforeTheCutoffKeepsItsFixtureStories(): void

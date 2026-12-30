@@ -44,6 +44,7 @@ final class App
     public PublishService $publish;
     public SetupService $setup;
     public PaidCallGate $gate;
+    public DealFilterService $dealFilter;
     public LiveDraftService $liveDraft;
     public LiveAudioService $liveAudio;
     public FinishService $finish;
@@ -101,6 +102,9 @@ final class App
         $this->gate = new PaidCallGate($this->db, $this->setup, $this->adapters, $this->clock);
         $probe = $probeFactory !== null ? $probeFactory($this->setup) : new ProviderProbe($this->setup);
         $openai ??= \MorningBrief\Infrastructure\Adapters\OpenAiResponses::fromConfig($config);
+        $this->dealFilter = new DealFilterService($this->db, $this->settings, $this->setup, $this->gate, $openai, $this->audit, $this->clock, $this->logger, (string) $config['key']);
+        $this->selection->setDealFilter($this->dealFilter);
+        $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research, $this->script, $this->synthesise, $this->assemble, $this->artwork, $this->package, $this->validate, $this->publish, deals: $this->dealFilter);
         $this->weather = new WeatherService($this->settings, $this->setup, $forecast ?? \MorningBrief\Infrastructure\Adapters\MetOfficeForecast::fromConfig($config), $this->clock);
         $this->liveDraft = new LiveDraftService($this->db, $this->settings, $this->setup, $this->gate, $openai, $this->audit, $this->clock, $this->logger, (string) $config['key'], new SourceEnricher($http), $this->weather);
         $this->liveAudio = new LiveAudioService($this->db, $this->settings, $this->setup, $this->gate, $speech ?? \MorningBrief\Infrastructure\Adapters\ElevenLabsSpeech::fromConfig($config), $this->store, $this->audit, $this->logger, (string) $config['key']);
@@ -113,7 +117,7 @@ final class App
         $this->schedules = new ScheduleService($this->db, $this->settings, $this->clock);
         $this->schedules->migrate();
         $this->notifications = new NotificationService($this->db, $this->settings, $this->setup, $mailer ?? \MorningBrief\Infrastructure\Adapters\SmtpMailer::fromConfig($config), $this->clock, $this->logger, (string) $config['url']);
-        $this->automation = new AutomationService($this->db, $this->settings, $this->setup, $this->schedules, $this->gate, $this->worker, $this->ingest, $this->liveDraft, $this->liveAudio, $this->finish, $this->episodes, $this->notifications, $this->audit, $this->clock, $this->logger, (string) $config['key']);
+        $this->automation = new AutomationService($this->db, $this->settings, $this->setup, $this->schedules, $this->gate, $this->worker, $this->ingest, $this->liveDraft, $this->liveAudio, $this->finish, $this->episodes, $this->notifications, $this->audit, $this->clock, $this->logger, (string) $config['key'], $this->dealFilter);
         $this->scheduleController = new ScheduleController($this->schedules, $this->automation, $this->notifications, $this->setup, $this->settings, $this->audit, $this->view, (string) ($config['base_path'] ?? ''), (string) $config['root']);
         $this->setupController = new SetupController($this->setup, $this->gate, $probe, $this->audit, $this->view, (string) ($config['base_path'] ?? ''));
         $this->accountController = new AccountController($this->auth, $this->audit, $this->view, (string) ($config['base_path'] ?? ''), (string) $config['session']['name']);
@@ -306,6 +310,7 @@ final class App
                 'artwork' => $this->artwork->artworkForRun((int) $run['id']),
                 'package' => $this->package->packageForRun((int) $run['id']),
                 'validation' => $this->validate->validationForRun((int) $run['id']),
+                'deal_filter' => FeedMode::isLiveFeeds($run) ? $this->dealFilter->view($run) : null,
                 'live_draft' => FeedMode::isLiveFeeds($run) ? $this->liveDraft->view($run) : null,
                 'live_audio' => FeedMode::isLiveFeeds($run) ? $this->liveAudio->view($run) : null,
                 'finish' => FeedMode::isLiveFeeds($run) ? $this->finish->view($run) : null,
@@ -331,6 +336,9 @@ final class App
         }
         if (preg_match('#^/admin/runs/([0-9a-f-]{36})/live-draft(/advance)?$#', $path, $m) === 1) {
             return $this->liveDraftRoute($request, $user, $data, $m[1], ($m[2] ?? '') !== '');
+        }
+        if (preg_match('#^/admin/runs/([0-9a-f-]{36})/deal-filter(/advance)?$#', $path, $m) === 1) {
+            return $this->dealFilterRoute($request, $user, $data, $m[1], ($m[2] ?? '') !== '');
         }
         if ($path === '/admin/runs' && $request->method === 'POST') {
             return $this->createRun($user);
@@ -750,6 +758,7 @@ final class App
             'artwork' => $run ? $this->artwork->artworkForRun((int) $run['id']) : null,
             'package' => $run ? $this->package->packageForRun((int) $run['id']) : null,
             'validation' => $run ? $this->validate->validationForRun((int) $run['id']) : null,
+            'deal_filter' => $live ? $this->dealFilter->view($run) : null,
             'live_draft' => $live ? $this->liveDraft->view($run) : null,
             'live_audio' => $live ? $this->liveAudio->view($run) : null,
             'finish' => $live ? $this->finish->view($run) : null,
@@ -844,6 +853,49 @@ final class App
         return Response::html($this->view->render('admin/finish-confirm', $data + [
             'run' => $run, 'live_feeds' => true, 'quote' => $this->finish->quote($run, $choice), 'error' => $error, 'mock' => $this->finish->isMock(),
             'gd' => \MorningBrief\Domain\Artwork\EpisodeCover::available(),
+        ], 'admin_layout'));
+    }
+
+    /** @param array<string, mixed> $user @param array<string, mixed> $data */
+    private function dealFilterRoute(Request $request, array $user, array $data, string $id, bool $advance): Response
+    {
+        $run = $this->runByPublicId($id);
+        if ($run === null || !FeedMode::isLiveFeeds($run)) {
+            return Response::html($this->view->render('error', $data + ['title' => 'Not available', 'message' => 'The deal filter is only available on live-feed runs.'], 'admin_layout'), 404);
+        }
+        $back = $this->url('/admin/runs/' . $id . '#deal-filter');
+        if ($advance) {
+            if ($request->method !== 'POST') {
+                return Response::redirect($back);
+            }
+            $progress = $this->dealFilter->advance($run);
+            if (($progress['state'] ?? '') === 'done') {
+                $this->worker->runFor((int) $run['id'], 20);
+                $progress = $this->dealFilter->progress((int) $run['id']);
+            }
+            return $request->wantsJson() ? Response::json($progress) : Response::redirect($back);
+        }
+        $error = null;
+        if ($request->method === 'POST') {
+            if (($request->post['confirm'] ?? '') !== '1') {
+                $error = 'Tick the box to confirm the spend.';
+            } else {
+                $token = is_string($request->post['plan'] ?? null) ? $request->post['plan'] : '';
+                $result = $this->dealFilter->confirm($run, (int) $user['id'], $token);
+                if ($result['ok']) {
+                    return Response::redirect($back);
+                }
+                $error = $result['error'];
+            }
+        } elseif ($request->method !== 'GET' && $request->method !== 'HEAD') {
+            return Response::redirect($back);
+        }
+        return Response::html($this->view->render('admin/deal-filter-confirm', $data + [
+            'run' => $run,
+            'live_feeds' => true,
+            'quote' => $this->dealFilter->quote($run),
+            'error' => $error,
+            'mock' => $this->dealFilter->view($run)['mock'],
         ], 'admin_layout'));
     }
 
@@ -946,7 +998,16 @@ final class App
                 'preview' => $preview,
             ], 'admin_layout'));
         }
+        if (!empty($request->post['save_deal_filter'])) {
+            try {
+                $this->dealFilter->saveSettings(!empty($request->post['deal_filter_enabled']), (string) ($request->post['deal_filter_model'] ?? ''), (int) $user['id']);
+            } catch (\InvalidArgumentException $e) {
+                return Response::redirect($this->url('/admin/sources?error=' . rawurlencode($e->getMessage())));
+            }
+            return Response::redirect($this->url('/admin/sources?saved=filter'));
+        }
         $topicIds = is_array($request->post['topics'] ?? null) ? array_values(array_map('intval', $request->post['topics'])) : [];
+        $filterMode = (string) ($request->post['deal_filter'] ?? 'inherit');
         $publisher = mb_substr(trim((string) ($request->post['publisher'] ?? '')), 0, 120);
         $url = trim((string) ($request->post['url'] ?? ''));
         $editId = (int) ($request->post['edit_id'] ?? 0);
@@ -986,6 +1047,11 @@ final class App
                     ->execute([$editId]);
             }
             $this->settings->setSourceTopics($editId, $topicIds);
+            try {
+                $this->dealFilter->saveSource($editId, $filterMode, (int) $user['id']);
+            } catch (\InvalidArgumentException $e) {
+                return Response::redirect($this->url('/admin/sources?error=' . rawurlencode($e->getMessage())));
+            }
             $this->audit->record((int) $user['id'], 'source.update', 'source', (string) $editId, ['enabled' => $enabled, 'topics' => count($topicIds)]);
             return Response::redirect($this->url('/admin/sources?saved=updated'));
         }
@@ -1005,6 +1071,9 @@ final class App
                 $id = (int) $this->db->pdo()->lastInsertId();
                 if ($topicIds !== []) {
                     $this->settings->setSourceTopics($id, $topicIds);
+                }
+                if (in_array($filterMode, ['on', 'off'], true)) {
+                    $this->dealFilter->saveSource($id, $filterMode, (int) $user['id']);
                 }
                 $this->audit->record((int) $user['id'], 'source.add', 'source', $host, ['enabled' => $enabled]);
                 return Response::redirect($this->url('/admin/sources?saved=added'));
@@ -1029,6 +1098,8 @@ final class App
             'source_topics' => $this->settings->sourceTopics(),
             'live_feed_count' => $this->enabledLiveFeedCount(),
             'fixture' => $this->adapters->useFixtures(),
+            'deal_filter' => $this->dealFilter->settings(),
+            'research_model' => $this->setup->model('research'),
         ];
     }
 

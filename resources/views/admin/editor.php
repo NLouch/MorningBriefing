@@ -4,7 +4,7 @@
     <p class="alert alert-warning notice-admin">Fixture mode is on. Any cards below come from labelled synthetic feeds, not real news, and cannot become a published edition.</p>
 <?php endif; ?>
 <?php include __DIR__ . '/automatic-run.php'; ?>
-<?php if ($live): ?><?php include __DIR__ . '/finish.php'; ?><?php include __DIR__ . '/live-audio.php'; ?><?php include __DIR__ . '/live-feeds.php'; ?><?php if (!empty($run['error_summary'])): ?><p class="alert alert-danger error"><?= $e($run['error_summary']) ?></p><?php endif; ?><?php endif; ?>
+<?php if ($live): ?><?php include __DIR__ . '/finish.php'; ?><?php include __DIR__ . '/live-audio.php'; ?><?php include __DIR__ . '/live-feeds.php'; ?><?php include __DIR__ . '/deal-filter.php'; ?><?php if (!empty($run['error_summary'])): ?><p class="alert alert-danger error"><?= $e($run['error_summary']) ?></p><?php endif; ?><?php endif; ?>
 <?php if (!empty($error)): ?><p class="alert alert-danger error"><?= $e($error) ?></p><?php endif; ?>
 <?php if (!$run): ?>
     <p class="empty empty-state">No run is available to review. Selection appears here after a run starts. Nothing is invented to fill the studio.</p>
@@ -32,7 +32,7 @@
             <header>
                 <p class="kicker">Rank <?= (int) $card['rank'] ?> · <?= $e($card['classification']) ?> · score <?= $e((string) $card['score']) ?></p>
                 <h2><?= $e($card['canonical_title']) ?></h2>
-                <p class="badge-row"><?= \MorningBrief\Http\AdminUi::badge((int) $card['included'] ? 'ok' : 'off', (int) $card['included'] ? 'Included' : 'Not included') ?><?= (int) $card['manual_override'] ? \MorningBrief\Http\AdminUi::badge('manual', 'Manual', 'info') : '' ?><?= \MorningBrief\Http\AdminUi::badge('time', (int) $card['target_seconds'] . 's', 'secondary') ?></p>
+                <p class="badge-row"><?= \MorningBrief\Http\AdminUi::badge((int) $card['included'] ? 'ok' : 'off', (int) $card['included'] ? 'Included' : 'Not included') ?><?= !empty($card['reasons']['deal_filter']) ? \MorningBrief\Http\AdminUi::badge('promo', 'Deal or advert', 'warning') : '' ?><?= (int) $card['manual_override'] ? \MorningBrief\Http\AdminUi::badge('manual', 'Manual', 'info') : '' ?><?= \MorningBrief\Http\AdminUi::badge('time', (int) $card['target_seconds'] . 's', 'secondary') ?></p>
             </header>
             <?php if (!empty($card['breakdown'])): ?>
                 <p class="muted-admin">Topic <?= (int) ($card['breakdown']['topic'] ?? 0) ?> · significance <?= (int) ($card['breakdown']['significance'] ?? 0) ?> · novelty <?= (int) ($card['breakdown']['novelty'] ?? 0) ?> · evidence <?= (int) ($card['breakdown']['evidence'] ?? 0) ?> · geo <?= (int) ($card['breakdown']['geo'] ?? 0) ?></p>

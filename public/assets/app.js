@@ -41,6 +41,46 @@ document.querySelectorAll("form[data-once]").forEach((form) => {
   });
 });
 
+const dealFilter = document.querySelector("form[data-deal-filter]");
+if (dealFilter) {
+  const label = dealFilter.querySelector("[data-deal-filter-label]");
+  const bar = dealFilter.querySelector("progress");
+  const shown = Number(dealFilter.dataset.done);
+  let failures = 0;
+  dealFilter.querySelector("button").hidden = true;
+  const tick = async () => {
+    try {
+      const response = await fetch(dealFilter.action, {
+        method: "POST",
+        body: new URLSearchParams(new FormData(dealFilter)),
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+      });
+      if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) {
+        throw new Error("progress");
+      }
+      const data = await response.json();
+      failures = 0;
+      if (data.state !== "active" || data.done !== shown) {
+        window.location.reload();
+        return;
+      }
+      label.textContent = data.label;
+      bar.value = data.done;
+      setTimeout(tick, 4000);
+    } catch (error) {
+      failures += 1;
+      if (failures >= 5) {
+        label.textContent = "Progress updates stopped. Reload this page to continue.";
+        return;
+      }
+      label.textContent = "Reconnecting to check progress…";
+      setTimeout(tick, 5000 * failures);
+    }
+  };
+  setTimeout(tick, 300);
+}
+
 const liveDraft = document.querySelector("form[data-live-draft]");
 if (liveDraft) {
   const label = liveDraft.querySelector("[data-live-draft-label]");
