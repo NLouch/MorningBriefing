@@ -1,8 +1,8 @@
 <div class="setup-grid">
 <?php foreach ($overview as $role => $o): ?>
-    <section class="setup-card" id="status-<?= $e($role) ?>">
-        <h3><?= $e($o['label']) ?></h3>
-        <p class="<?= $o['missing'] === [] ? 'ok-text' : 'bad-text' ?>"><?= $o['missing'] === [] ? 'Configured' : count($o['missing']) . ' missing' ?></p>
+    <section class="card setup-card" id="status-<?= $e($role) ?>">
+        <div class="card-title-row"><h3><?= $e($o['label']) ?></h3>
+        <span class="badge rounded-pill status-badge <?= $o['missing'] === [] ? 'tone-success ok-text' : 'tone-danger bad-text' ?>"><?= $o['missing'] === [] ? 'Configured' : count($o['missing']) . ' missing' ?></span></div>
         <ul class="setup-list">
             <?php foreach ($o['credentials'] as $c): ?>
                 <li><?= $e($c['label']) ?>: <?= match ($c['source']) { 'config' => 'in server configuration', 'stored' => 'saved', 'unreadable' => 'unreadable', default => 'not set' } ?></li>

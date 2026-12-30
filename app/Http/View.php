@@ -23,6 +23,7 @@ final class View
             return $content;
         }
         $data['content'] = $content;
+        $data['view_name'] = $template;
         return $this->include($layout, $data);
     }
 

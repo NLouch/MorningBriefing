@@ -1,12 +1,13 @@
 <!DOCTYPE html>
-<html lang="en-GB">
+<html lang="en-GB" data-bs-theme="dark">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+<?php include __DIR__ . '/head.php'; ?>
     <title><?= $e($title ?? 'Sign in') ?> · The Morning Brief</title>
-    <link rel="stylesheet" href="<?= $e($url('/assets/app.css')) ?>">
+    <script src="<?= $e($url('/assets/theme.js')) ?>"></script>
+    <link rel="stylesheet" href="<?= $e($url('/assets/app.css?v=2')) ?>">
 </head>
-<body class="auth-body">
+<body class="listener auth-body">
 <?= $content ?>
+<script src="<?= $e($url('/assets/app.js?v=2')) ?>" defer></script>
 </body>
 </html>

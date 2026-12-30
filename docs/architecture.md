@@ -6,6 +6,8 @@ The Morning Brief is a PHP 8.3 application for shared Hostinger hosting. There i
 
 `public/index.php` is the front controller. Listener and admin pages are server-rendered. Podcast clients use a secret token path. The intended generation path is CLI cron. Until cron is installed, the signed-in dashboard can run one short scheduler and worker pass.
 
+Both interfaces use Bootstrap 5 and Font Awesome Free. The newsroom also uses DataTables 3 with its Responsive extension and Chart.js. These libraries are served from `public/assets/lib`, so the Content Security Policy stays limited to `self`. Templates contain no inline scripts or styles, and chart data travels in `data-series` attributes. `public/assets/manifest.webmanifest` uses relative URLs so it works under a sub-path.
+
 ## Private files
 
 The document root must expose only `public/`. `config/`, `storage/`, `vendor/`, `database/`, `bin/` and backups stay outside HTTP. On Hostinger staging, those private files live in `morning-brief/staging`, and `public/index.php` reads the private root from a denied `app-root.php`.

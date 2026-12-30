@@ -368,6 +368,8 @@ final class App
             foreach ($rows as &$row) {
                 $package = json_decode((string) ($row['package_json'] ?? ''), true);
                 $row['title'] = is_array($package) ? (string) $package['title'] : 'Episode for ' . $row['local_date'];
+                $row['duration_ms'] = is_array($package) ? (int) ($package['duration_ms'] ?? 0) : 0;
+                $row['has_cover'] = is_array($package);
                 unset($row['package_json']);
             }
             unset($row);
@@ -1104,7 +1106,8 @@ final class App
     {
         $run = $this->db->pdo()->query('SELECT r.*, e.local_date, e.target_at FROM runs r JOIN editions e ON e.id = r.edition_id ORDER BY r.id DESC LIMIT 1')->fetch() ?: null;
         $published = (int) $this->db->pdo()->query("SELECT COUNT(*) FROM episodes WHERE status = 'published'")->fetchColumn();
-        $spend = (int) $this->db->pdo()->query("SELECT COALESCE(SUM(gbp_micros),0) FROM cost_ledger WHERE entry_type = 'settle'")->fetchColumn();
+        $month = $this->gate->spend();
+        $spend = $month['committed'];
         $schedule = $this->settings->schedule();
         return [
             'run' => $run,
@@ -1117,6 +1120,10 @@ final class App
             'next_run' => array_values(array_filter($this->schedules->upcoming(4), static fn (array $o): bool => !$o['blackout']))[0] ?? null,
             'active_run' => array_values(array_filter($this->automation->recent(3), static fn (array $a): bool => $a['state'] === 'active'))[0] ?? null,
             'paused' => $this->schedules->paused(),
+            'stats' => (new DashboardStats($this->db, $this->clock))->build($this->setup->budgets(), $month),
+            'stages' => $run === null ? [] : $this->db->pdo()->query('SELECT stage_key, state FROM stage_runs WHERE run_id = ' . (int) $run['id'] . ' ORDER BY id')->fetchAll(),
+            'upcoming' => $this->schedules->upcoming(4),
+            'overview' => $this->setup->overview(),
         ];
     }
 

@@ -1,1 +1,1 @@
-<?php if (!empty($error)): ?><p class="error" role="alert"><?= $e($error) ?></p><?php elseif (!empty($saved)): ?><p class="ok-text" role="status">Saved.</p><?php endif; ?>
+<?php if (!empty($error)): ?><p class="alert alert-danger error" role="alert"><?= $e($error) ?></p><?php elseif (!empty($saved)): ?><p class="alert alert-success ok-text" role="status" data-toast>Saved.</p><?php endif; ?>
