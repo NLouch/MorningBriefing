@@ -236,7 +236,7 @@ final class FinishService
     {
         $runId = (int) $run['id'];
         $job = $this->forRun($runId);
-        if ($job === null || $job['state'] !== 'active' || !FeedMode::isLiveFeeds($run)) {
+        if ($job === null || $job['state'] !== 'active' || !FeedMode::isLiveFeeds($run) || $run['state'] === RunState::CANCELLED) {
             return $this->progress($runId);
         }
         $pdo = $this->db->pdo();
@@ -377,7 +377,7 @@ final class FinishService
         if ($r['status'] !== 200 || !in_array($status, ['finished', 'error'], true)) {
             if (in_array($r['status'], [401, 403, 404], true) || time() - (int) $call['started'] > self::WAIT_LIMIT) {
                 $this->cloud->delete($key, $region, (string) $call['job']);
-                throw new \UnexpectedValueException('CloudConvert did not finish the job. Its reserved cost is counted as spent.');
+                throw new \UnexpectedValueException(($r['status'] >= 400 ? $r['message'] : 'CloudConvert did not finish the job.') . ' Its reserved cost is counted as spent.');
             }
             return;
         }
@@ -395,7 +395,8 @@ final class FinishService
         if ($status === 'error') {
             $close($job);
             $this->save($job, $job['step']);
-            throw new \UnexpectedValueException('CloudConvert could not process the audio.');
+            $why = CloudConvertMastering::jobError($r['job'], $key);
+            throw new \UnexpectedValueException('CloudConvert could not process the audio' . ($why !== '' ? ' (' . $why . ')' : '') . '.');
         }
         if ($call['phase'] === 'measure') {
             $measured = CloudConvertMastering::parseMeasurement((string) (CloudConvertMastering::task($r['job'], 'measure')['result']['output'] ?? ''));

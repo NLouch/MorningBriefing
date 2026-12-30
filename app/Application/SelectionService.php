@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace MorningBrief\Application;
 
 use MorningBrief\Domain\Editorial\ArticleWindow;
+use MorningBrief\Domain\Editorial\CandidateSampler;
 use MorningBrief\Domain\Editorial\Clustering;
 use MorningBrief\Domain\Editorial\Exclusions;
 use MorningBrief\Domain\Editorial\Ranking;
+use MorningBrief\Domain\Editorial\StoryMemory;
 use MorningBrief\Domain\Editorial\TopicMatcher;
 use MorningBrief\Domain\Pipeline\FeedMode;
 use MorningBrief\Infrastructure\Database;
@@ -16,7 +18,6 @@ use MorningBrief\Infrastructure\Uuid;
 final class SelectionService
 {
     public const RANKING_VERSION = 'ranking-v1';
-    public const MAX_LIVE_CANDIDATES = 150;
 
     public function __construct(
         private readonly Database $db,
@@ -45,17 +46,23 @@ final class SelectionService
 
         $edition = $this->editionForRun($runId);
         $lookback = $this->settings->get('lookback') ?? [];
-        $window = $this->window->resolve(
-            new \DateTimeImmutable((string) $edition['cutoff_at'], new \DateTimeZone('UTC')),
-            $this->lastSuccessfulCutoff(),
-            (int) ($lookback['first_run_hours'] ?? 24),
-            (int) ($lookback['catch_up_cap_hours'] ?? 72),
-        );
+        $cutoff = new \DateTimeImmutable((string) $edition['cutoff_at'], new \DateTimeZone('UTC'));
+        $auto = ScheduleService::automaticFor($this->db, $runId);
+        $window = $auto !== null
+            ? $this->window->resolve($cutoff, null, (int) $auto['hours_back'], (int) $auto['hours_back'])
+            : $this->window->resolve(
+                $cutoff,
+                $this->lastSuccessfulCutoff(),
+                (int) ($lookback['first_run_hours'] ?? 24),
+                (int) ($lookback['catch_up_cap_hours'] ?? 72),
+            );
         $feedMode = (string) $edition['feed_mode'];
         $live = $feedMode === FeedMode::LIVE_FEEDS;
         $articles = $this->candidateArticles($window['start'], $window['cutoff'], $feedMode);
         if ($live) {
-            $articles = array_slice($articles, -self::MAX_LIVE_CANDIDATES);
+            $articles = array_values(array_filter($articles, static fn (array $a): bool => $a['published_at'] !== null));
+            $available = count($articles);
+            $articles = CandidateSampler::sample($articles, $window['start'], $window['cutoff']);
         }
         $sourceTopics = $live ? $this->settings->sourceTopics() : [];
         $rules = $this->settings->exclusions();
@@ -89,10 +96,25 @@ final class SelectionService
         }
         $topicRows = $this->settings->topics();
         $format = $this->settings->get('format') ?? [];
+        if ($auto !== null && $auto['episode_minutes'] !== null) {
+            $format['target_minutes'] = (int) $auto['episode_minutes'];
+        }
         $budgetSeconds = $this->timeBudgetSeconds($format);
+        if ($live) {
+            $clusters = $this->remember($clusters, $runId, $cutoff, $topicRows);
+        }
         $scored = [];
+        $memoryCounts = ['unchanged' => 0, 'update' => 0];
+        $seenStories = [];
         foreach ($clusters as $cluster) {
-            $story = $this->persistStory($cluster, $runId, $topicRows);
+            $story = $this->persistStory($cluster, $runId, $topicRows, $live);
+            if ($live && isset($seenStories[$story['id']])) {
+                continue;
+            }
+            $seenStories[$story['id']] = true;
+            if (isset($memoryCounts[$story['classification']])) {
+                $memoryCounts[$story['classification']]++;
+            }
             $score = $this->scoreCluster($cluster, $story, $topicRows, $window['cutoff']);
             $scored[] = $score + ['story' => $story, 'cluster' => $cluster];
         }
@@ -131,7 +153,7 @@ final class SelectionService
                 $row['score'],
                 json_encode($row['breakdown'], JSON_UNESCAPED_SLASHES),
                 $rank++,
-                json_encode(['reasons' => $row['reasons'], 'ranking_version' => self::RANKING_VERSION, 'topics' => $row['topics']], JSON_UNESCAPED_SLASHES),
+                json_encode(['reasons' => $row['reasons'], 'ranking_version' => self::RANKING_VERSION, 'topics' => $row['topics']] + (isset($row['story']['memory']) ? ['memory' => $row['story']['memory']] : []), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
                 $row['classification'],
                 $seconds,
             ]);
@@ -142,7 +164,10 @@ final class SelectionService
             $note = count($clusters) === 0
                 ? 'No eligible live articles fell inside the lookback window. Check the feed results and rejected articles.'
                 : sprintf('Selected %d of %d live stories for review in the editorial studio.%s', $includedCount, count($clusters), $sourceGap ? ' Included stories currently share one source.' : '');
-            if ($includedCount === 0 && $clusters !== []) {
+            if ($memoryCounts['unchanged'] > 0) {
+                $note .= ' ' . $memoryCounts['unchanged'] . ' already covered without change.';
+            }
+            if ($includedCount === 0 && count($clusters) > $memoryCounts['unchanged']) {
                 $note .= ' Enable a topic, or map your feeds to an enabled topic, to auto-select stories.';
             }
             return ['state' => 'succeeded', 'progress' => [
@@ -152,6 +177,10 @@ final class SelectionService
                 'used_seconds' => $used,
                 'ranking_version' => self::RANKING_VERSION,
                 'source_gap' => $sourceGap,
+                'candidates' => count($articles),
+                'available' => $available,
+                'unchanged' => $memoryCounts['unchanged'],
+                'updates' => $memoryCounts['update'],
                 'feed_mode' => FeedMode::LIVE_FEEDS,
                 'note' => mb_substr($note, 0, 255),
             ]];
@@ -234,12 +263,138 @@ final class SelectionService
         return (int) $stmt->fetchColumn();
     }
 
+    /** Attaches story memory to live clusters and merges clusters that continue the same story. */
+    private function remember(array $clusters, int $runId, \DateTimeImmutable $cutoff, array $topicRows): array
+    {
+        $memory = $this->memory($runId, $cutoff);
+        if ($memory === []) {
+            return $clusters;
+        }
+        $out = [];
+        $byStory = [];
+        foreach ($clusters as $cluster) {
+            $articles = $cluster['articles'];
+            $text = implode(' ', array_map(static fn (array $a): string => $a['title'] . '. ' . ($a['allowed_excerpt'] ?? ''), $articles));
+            $at = max(array_map(static fn (array $a): int => (int) strtotime($a['published_at'] . ' UTC'), $articles));
+            $hit = StoryMemory::match([
+                'title' => (string) $cluster['title'], 'text' => $text, 'at' => $at,
+                'article_ids' => array_map(static fn (array $a): int => (int) $a['id'], $articles),
+                'topics' => array_map('intval', array_column($this->topicMatches($cluster, $topicRows), 'topic_id')),
+            ], $memory);
+            if ($hit === null) {
+                $out[] = $cluster;
+                continue;
+            }
+            $sid = $hit['story_id'];
+            if (isset($byStory[$sid])) {
+                $i = $byStory[$sid];
+                $out[$i]['articles'] = [...$out[$i]['articles'], ...$articles];
+                $out[$i]['mapped_topic_ids'] = array_values(array_unique([...$out[$i]['mapped_topic_ids'], ...$cluster['mapped_topic_ids']]));
+                continue;
+            }
+            $cluster['hit'] = $hit;
+            $byStory[$sid] = count($out);
+            $out[] = $cluster;
+        }
+        foreach ($out as &$cluster) {
+            if (!isset($cluster['hit'])) {
+                continue;
+            }
+            $hit = $cluster['hit'];
+            unset($cluster['hit']);
+            $change = StoryMemory::change($cluster['articles'], $hit);
+            $cluster['memory'] = [
+                'story_id' => $hit['story_id'], 'classification' => $change['classification'], 'delta' => mb_substr($change['delta'], 0, 240),
+                'title' => $hit['title'], 'summary' => $hit['summary'], 'claims' => $hit['claims'], 'when' => $hit['when'],
+                'similarity' => $hit['similarity'], 'fresh' => $change['fresh'], 'source' => $hit['source'],
+            ];
+        }
+        unset($cluster);
+        return $out;
+    }
+
+    /** Stories published recently, plus stories held for review by another scheduled run. */
+    private function memory(int $runId, \DateTimeImmutable $cutoff): array
+    {
+        $pdo = $this->db->pdo();
+        $since = $cutoff->modify('-' . StoryMemory::DAYS . ' days')->format('Y-m-d H:i:s.u');
+        $stmt = $pdo->prepare(
+            "SELECT es.story_id, es.title_snapshot, es.summary_snapshot, es.claim_snapshot_json, ed.cutoff_at, ed.local_date, f.run_id
+             FROM episode_stories es JOIN episodes e ON e.id = es.episode_id JOIN editions ed ON ed.id = e.edition_id
+             JOIN live_finishes f ON f.episode_id = e.id
+             WHERE e.status = 'published' AND ed.cutoff_at >= ? AND f.run_id <> ? ORDER BY ed.cutoff_at DESC, e.id DESC LIMIT 300"
+        );
+        $stmt->execute([$since, $runId]);
+        $rows = array_map(static fn (array $r): array => $r + ['source' => 'published'], $stmt->fetchAll());
+        $held = $pdo->prepare(
+            "SELECT sel.story_id, st.canonical_title AS title_snapshot, st.summary AS summary_snapshot, NULL AS claim_snapshot_json, a.cutoff_at, a.local_date, a.run_id
+             FROM automatic_runs a JOIN selections sel ON sel.run_id = a.run_id AND sel.included = 1 JOIN stories st ON st.id = sel.story_id
+             JOIN live_finishes f ON f.run_id = a.run_id AND f.state = 'ready'
+             WHERE a.state = 'held' AND a.cutoff_at >= ? AND a.run_id <> ? ORDER BY a.cutoff_at DESC LIMIT 100"
+        );
+        $held->execute([$since, $runId]);
+        foreach ($held->fetchAll() as $r) {
+            $rows[] = $r + ['source' => 'held'];
+        }
+        $packet = $pdo->prepare('SELECT packet_json FROM research_packets WHERE run_id = ? AND story_id = ? ORDER BY id DESC LIMIT 1');
+        $article = $pdo->prepare('SELECT id, title, allowed_excerpt, published_at FROM articles WHERE id = ?');
+        $topics = $pdo->prepare('SELECT topic_id FROM story_topics WHERE story_id = ?');
+        $memory = [];
+        foreach ($rows as $r) {
+            $sid = (int) $r['story_id'];
+            $packet->execute([$r['run_id'], $sid]);
+            $p = json_decode((string) $packet->fetchColumn(), true);
+            if (!is_array($p)) {
+                continue;
+            }
+            $ids = array_map('intval', array_column($p['sources'] ?? [], 'article_id'));
+            $seen = $pdo->prepare("SELECT evidence_json FROM story_updates WHERE run_id = ? AND story_id = ? AND classification <> 'reported' ORDER BY id LIMIT 1");
+            $seen->execute([$r['run_id'], $sid]);
+            $ids = array_values(array_unique([...$ids, ...array_map('intval', (json_decode((string) $seen->fetchColumn(), true)['article_ids'] ?? []))]));
+            $text = '';
+            $until = 0;
+            foreach ($ids as $id) {
+                $article->execute([$id]);
+                $a = $article->fetch();
+                if ($a !== false) {
+                    $text .= ' ' . $a['title'] . '. ' . $a['allowed_excerpt'];
+                    $until = max($until, (int) strtotime($a['published_at'] . ' UTC'));
+                }
+            }
+            $claims = array_map(static fn (array $c): string => (string) $c['assertion'], array_values(array_filter($p['claims'] ?? [], static fn (array $c): bool => empty($c['recap']))));
+            if (isset($memory[$sid])) {
+                $memory[$sid]['article_ids'] = array_values(array_unique([...$memory[$sid]['article_ids'], ...$ids]));
+                $memory[$sid]['text'] .= ' ' . $text . ' ' . implode(' ', $claims);
+                continue;
+            }
+            $topics->execute([$sid]);
+            $at = (int) strtotime($r['cutoff_at'] . ' UTC');
+            $memory[$sid] = [
+                'story_id' => $sid, 'title' => (string) $p['headline'], 'summary' => (string) $p['synopsis'], 'claims' => array_slice($claims, 0, 3),
+                'text' => $p['synopsis'] . ' ' . implode(' ', $claims) . ' ' . $text, 'article_ids' => $ids, 'at' => $at,
+                'covered_until' => $until > 0 ? $until : $at, 'topics' => array_map('intval', $topics->fetchAll(\PDO::FETCH_COLUMN)),
+                'when' => (new \DateTimeImmutable($r['local_date'] . ' 12:00:00'))->format('D j M'), 'source' => $r['source'],
+            ];
+        }
+        foreach ($memory as &$m) {
+            $m['profile'] = StoryMemory::profile($m['title'], $m['text']);
+        }
+        unset($m);
+        return array_values($memory);
+    }
+
     /** @param array<string, mixed> $cluster @param list<array<string, mixed>> $topicRows @return array<string, mixed> */
-    private function persistStory(array $cluster, int $runId, array $topicRows): array
+    private function persistStory(array $cluster, int $runId, array $topicRows, bool $live = false): array
     {
         $fingerprint = (string) $cluster['fingerprint'];
-        $match = $this->db->pdo()->prepare('SELECT * FROM stories WHERE fingerprint = ? AND merged_into_id IS NULL ORDER BY id DESC LIMIT 1');
-        $match->execute([$fingerprint]);
+        $memory = $cluster['memory'] ?? null;
+        if ($memory !== null) {
+            $match = $this->db->pdo()->prepare('SELECT * FROM stories WHERE id = ?');
+            $match->execute([$memory['story_id']]);
+        } else {
+            $match = $this->db->pdo()->prepare('SELECT * FROM stories WHERE fingerprint = ? AND merged_into_id IS NULL ORDER BY id DESC LIMIT 1');
+            $match->execute([$fingerprint]);
+        }
         $story = $match->fetch();
         $now = $this->db->now();
         $classification = 'new';
@@ -267,6 +422,18 @@ final class SelectionService
             if ($story['last_reported_at'] && ($story['fingerprint'] === $fingerprint)) {
                 $classification = 'unchanged';
             }
+            if ($live && $memory === null) {
+                // An older or withdrawn report of the same headline is treated as a new occurrence.
+                $classification = 'new';
+            }
+        }
+        if ($memory !== null) {
+            $classification = $memory['classification'];
+        }
+        if ($live) {
+            $text = $cluster['title'] . '. ' . implode(' ', array_map(static fn (array $a): string => (string) ($a['allowed_excerpt'] ?? ''), $cluster['articles']));
+            $this->db->pdo()->prepare('UPDATE stories SET entities_json = ?, event_date = COALESCE(event_date, ?) WHERE id = ?')
+                ->execute([json_encode(StoryMemory::entityList(mb_substr($text, 0, 2000))), substr((string) $cluster['articles'][0]['published_at'], 0, 10), $story['id']]);
         }
         foreach ($cluster['articles'] as $article) {
             $this->db->pdo()->prepare(
@@ -288,12 +455,15 @@ final class SelectionService
             $story['id'],
             $runId,
             $classification,
-            $classification === 'new' ? 'First seen from ingested sources. Not yet reported.' : 'Seen again from ingested sources. Coverage advances only after publication.',
+            $memory['delta'] ?? ($classification === 'new' ? 'First seen from ingested sources. Not yet reported.' : 'Seen again from ingested sources. Coverage advances only after publication.'),
             json_encode(['article_ids' => array_map(static fn (array $a): int => (int) $a['id'], $cluster['articles'])], JSON_UNESCAPED_SLASHES),
             $now,
             $previousId === false ? null : $previousId,
         ]);
         $story['classification'] = $classification;
+        if ($memory !== null) {
+            $story['memory'] = $memory;
+        }
         return $story;
     }
 
@@ -359,7 +529,10 @@ final class SelectionService
         } else {
             $reasons[] = 'Only one source is attached so far.';
         }
-        if (($story['classification'] ?? '') === 'unchanged') {
+        if (isset($story['memory'])) {
+            $m = $story['memory'];
+            array_unshift($reasons, ($m['classification'] === 'update' ? 'Update to "' . $m['title'] . '", covered ' . $m['when'] . '. ' . $m['delta'] . '.' : 'Already covered ' . $m['when'] . ' as "' . $m['title'] . '" with no meaningful change.'));
+        } elseif (($story['classification'] ?? '') === 'unchanged') {
             $reasons[] = 'Story memory shows no material change since the last report.';
         }
         $auto = $matches !== [] && ($story['classification'] ?? 'new') !== 'unchanged';

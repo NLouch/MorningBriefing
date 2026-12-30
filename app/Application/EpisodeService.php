@@ -27,7 +27,7 @@ final class EpisodeService
     }
 
     /** @return array{ok:bool,error:?string} */
-    public function publish(array $run, int $userId, string $reason): array
+    public function publish(array $run, int $userId, string $reason, ?string $late = null): array
     {
         $runId = (int) $run['id'];
         $reason = mb_substr(trim($reason), 0, 200);
@@ -42,6 +42,12 @@ final class EpisodeService
             return ['ok' => false, 'error' => 'This episode has not passed its checks.'];
         }
         $p = $job['package'];
+        if ($late !== null && empty($p['late'])) {
+            $p['late'] = $late;
+            $p['summary'] = 'Late edition. ' . $p['summary'];
+            $p['disclosures'][] = $late;
+            $p['notes_html'] = EpisodePackage::notesHtml($p);
+        }
         if (!EpisodeValidation::passed($this->finish->check($p))) {
             return ['ok' => false, 'error' => 'The episode no longer passes its checks. Finish it again before publishing.'];
         }
@@ -49,6 +55,12 @@ final class EpisodeService
         $pdo->beginTransaction();
         try {
             $pdo->prepare('SELECT id FROM editions WHERE id = ? FOR UPDATE')->execute([$run['edition_id']]);
+            $state = $pdo->prepare('SELECT state FROM runs WHERE id = ? FOR UPDATE');
+            $state->execute([$runId]);
+            if (in_array($state->fetchColumn(), ['cancelled', 'cancelling'], true)) {
+                $pdo->rollBack();
+                return ['ok' => false, 'error' => 'This run was cancelled.'];
+            }
             $stmt = $pdo->prepare('SELECT state, round, episode_id FROM live_finishes WHERE id = ? FOR UPDATE');
             $stmt->execute([$job['id']]);
             $now = $stmt->fetch();
@@ -104,6 +116,9 @@ final class EpisodeService
             }
             $pdo->prepare("UPDATE validation_checks SET episode_id = ? WHERE run_id = ? AND check_key LIKE 'episode.%'")->execute([$episodeId, $runId]);
             $pdo->prepare("UPDATE live_finishes SET state = 'published', episode_id = ?, updated_at = ? WHERE id = ?")->execute([$episodeId, $at, $job['id']]);
+            if ($late !== null) {
+                $pdo->prepare('UPDATE live_finishes SET package_json = ? WHERE id = ?')->execute([EpisodePackage::json($p), $job['id']]);
+            }
             $pdo->prepare('UPDATE scripts SET approved_by = ?, approved_at = ? WHERE id = ?')->execute([$userId, $at, $p['script_id']]);
             $pdo->prepare("INSERT INTO stage_runs (run_id, stage_key, unit_key, attempt, state, error_summary, progress_json, started_at, finished_at) VALUES (?, 'publish', 'live_finish', 1, 'succeeded', 'Published by the owner.', ?, ?, ?) ON DUPLICATE KEY UPDATE finished_at = VALUES(finished_at)")
                 ->execute([$runId, EpisodePackage::json(['feed_mode' => FeedMode::LIVE_FEEDS, 'episode' => $p['public_id']]), $at, $at]);

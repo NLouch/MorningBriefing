@@ -257,3 +257,7 @@ img.cover { display: block; width: 100%; max-width: 22rem; height: auto; min-hei
 .feedback-options button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .listener .button.text-btn { color: var(--ink); border: 1px solid var(--line); }
 .story-card > p.summary-short { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.schedule-list { display: grid; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+.schedule-cancel { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 0.4rem; }
+.weekday-picker { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+.admin .setup-card a.button:not(.text-btn) { color: #06221e; }

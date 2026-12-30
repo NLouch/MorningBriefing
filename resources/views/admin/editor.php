@@ -3,6 +3,7 @@
 <?php if ($fixture): ?>
     <p class="notice-admin">Fixture mode is on. Any cards below come from labelled synthetic feeds, not real news, and cannot become a published edition.</p>
 <?php endif; ?>
+<?php include __DIR__ . '/automatic-run.php'; ?>
 <?php if ($live): ?><?php include __DIR__ . '/finish.php'; ?><?php include __DIR__ . '/live-audio.php'; ?><?php include __DIR__ . '/live-feeds.php'; ?><?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?><?php endif; ?>
 <?php if (!empty($error)): ?><p class="error"><?= $e($error) ?></p><?php endif; ?>
 <?php if (!$run): ?>

@@ -155,12 +155,16 @@ final class IngestService
 
         $edition = $this->editionForRun($runId);
         $lookback = $this->settings->get('lookback') ?? [];
-        $window = $this->window->resolve(
-            new \DateTimeImmutable((string) $edition['cutoff_at'], new \DateTimeZone('UTC')),
-            $this->lastSuccessfulCutoff(),
-            (int) ($lookback['first_run_hours'] ?? 24),
-            (int) ($lookback['catch_up_cap_hours'] ?? 72),
-        );
+        $cutoff = new \DateTimeImmutable((string) $edition['cutoff_at'], new \DateTimeZone('UTC'));
+        $auto = ScheduleService::automaticFor($this->db, $runId);
+        $window = $auto !== null
+            ? $this->window->resolve($cutoff, null, (int) $auto['hours_back'], (int) $auto['hours_back'])
+            : $this->window->resolve(
+                $cutoff,
+                $this->lastSuccessfulCutoff(),
+                (int) ($lookback['first_run_hours'] ?? 24),
+                (int) ($lookback['catch_up_cap_hours'] ?? 72),
+            );
         $rules = $this->settings->exclusions();
         $totals = ['saved' => 0, 'rejected' => 0, 'duplicate' => 0];
         $failed = 0;
@@ -219,6 +223,14 @@ final class IngestService
             'cutoff_at' => $window['cutoff']->format('Y-m-d H:i:s.u'),
             'feed_mode' => FeedMode::LIVE_FEEDS,
         ];
+        if ($failed === count($sources) && $auto !== null) {
+            $held = $this->db->pdo()->prepare('SELECT COUNT(*) FROM articles a JOIN sources s ON s.id = a.source_id WHERE s.enabled = 1 AND a.published_at BETWEEN ? AND ? AND JSON_UNQUOTE(JSON_EXTRACT(a.metadata_json, \'$.fixture\')) = \'false\'');
+            $held->execute([$window['start']->format('Y-m-d H:i:s.u'), $window['cutoff']->format('Y-m-d H:i:s.u')]);
+            $count = (int) $held->fetchColumn();
+            if ($count > 0) {
+                return ['state' => 'succeeded', 'progress' => $progress + ['note' => 'No live feed could be fetched now, so this run uses ' . $count . ' articles collected earlier.']];
+            }
+        }
         if ($failed === count($sources)) {
             return ['state' => 'failed', 'error' => 'live_feeds_failed', 'progress' => $progress + [
                 'note' => 'Every live feed failed. See the feed results for each reason.',
@@ -236,6 +248,50 @@ final class IngestService
             $failed > 0 ? ' ' . $failed . ' failed; the rest carried on.' : '',
         );
         return ['state' => 'succeeded', 'progress' => $progress];
+    }
+
+    /**
+     * Stores recent articles from the enabled live feeds without a run, so long windows keep
+     * stories that have since left a feed. Makes no paid calls.
+     *
+     * @return array{sources:int,failed:int,saved:int}
+     */
+    public function collect(int $hours, float $budgetSeconds = 15.0): array
+    {
+        $sources = array_values(array_filter($this->settings->sources(), static fn (array $s): bool => (int) $s['enabled'] === 1 && !FeedMode::isFixtureHost((string) $s['normalized_url'])));
+        usort($sources, static fn (array $a, array $b): int => strcmp((string) $a['last_fetch_at'], (string) $b['last_fetch_at']));
+        $now = $this->clock->nowUtc();
+        $window = ['start' => $now->modify('-' . max(1, $hours) . ' hours'), 'cutoff' => $now->modify('+' . ArticleWindow::CLOCK_TOLERANCE_SECONDS . ' seconds')];
+        $rules = $this->settings->exclusions();
+        $out = ['sources' => 0, 'failed' => 0, 'saved' => 0];
+        $end = microtime(true) + $budgetSeconds;
+        foreach ($sources as $source) {
+            $remaining = $end - microtime(true);
+            if ($remaining < 0.5) {
+                break;
+            }
+            $url = (string) $source['normalized_url'];
+            $result = $this->fetchLive($url, ['url' => $url], hash('sha256', 'collect:' . $source['id'] . ':' . $now->format('YmdHi')), min(self::LIVE_FEED_TIMEOUT, $remaining));
+            $out['sources']++;
+            $this->markSource((int) $source['id'], $result->ok, $result->data);
+            if (!$result->ok) {
+                $out['failed']++;
+                continue;
+            }
+            foreach ($result->data['items'] ?? [] as $item) {
+                if (empty($item['published_at'])) {
+                    continue;
+                }
+                try {
+                    if ($this->storeItem(0, $source, $item, $rules, $window, false) === 'saved') {
+                        $out['saved']++;
+                    }
+                } catch (\PDOException) {
+                    continue;
+                }
+            }
+        }
+        return $out;
     }
 
     /** @param array<string, mixed> $request */
@@ -361,6 +417,9 @@ final class IngestService
 
     private function reject(int $runId, int $sourceId, string $reason, ?string $scope, ?string $hash, ?string $title): void
     {
+        if ($runId === 0) {
+            return;
+        }
         $redacted = $title;
         if ($scope === 'spoiler') {
             $redacted = '[redacted]';

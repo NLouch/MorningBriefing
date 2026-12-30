@@ -32,4 +32,8 @@ Enabled feeds are ingested before any wider search. Fixture mode reads labelled 
 
 ## Publication
 
-Automatic publication is disabled. This slice can ingest, select, research, script, synthesise, assemble, draw artwork for, package and validate fixture items. It does not create a finished episode.
+Only finished live-feed episodes can be published, by the owner or by an automatic run the owner has enabled. Fixture material is never published.
+
+## Automatic runs
+
+`bin/cron.php` runs `AutomationService::tick()`. When the owner has enabled automatic runs, it starts due `scheduled_runs`, drives the live draft, audio and finish services, and collects live feeds in the background. `NotificationService` sends deduplicated emails over SMTP. See ADR 015.

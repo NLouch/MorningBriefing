@@ -89,6 +89,7 @@ return [
             'password' => (string) $env('SMTP_PASSWORD', ''),
             'from' => (string) $env('SMTP_FROM', ''),
             'to' => (string) $env('NOTIFY_TO', ''),
+            'mock_port' => (string) $env('SMTP_MOCK_PORT', ''),
         ],
     ],
     'credentials' => [

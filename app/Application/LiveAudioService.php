@@ -302,7 +302,7 @@ final class LiveAudioService
     {
         $runId = (int) $run['id'];
         $job = $this->job($runId, $kind);
-        if ($job === null || $job['state'] !== 'active' || !FeedMode::isLiveFeeds($run)) {
+        if ($job === null || $job['state'] !== 'active' || !FeedMode::isLiveFeeds($run) || $run['state'] === RunState::CANCELLED) {
             return $this->progress($runId, $kind);
         }
         $pdo = $this->db->pdo();

@@ -233,9 +233,13 @@ final class PaidCallGate
             $reasons['fixture_mode'] = 'The app is in fixture mode.';
         }
         if ($runId !== null) {
-            $stmt = $this->db->pdo()->prepare('SELECT feed_mode FROM runs WHERE id = ?');
+            $stmt = $this->db->pdo()->prepare('SELECT feed_mode, state, mode FROM runs WHERE id = ?');
             $stmt->execute([$runId]);
-            $mode = $stmt->fetchColumn();
+            $runRow = $stmt->fetch() ?: ['feed_mode' => false, 'state' => '', 'mode' => ''];
+            $mode = $runRow['feed_mode'];
+            if ($runRow['mode'] === 'automatic' && in_array($runRow['state'], ['cancelled', 'cancelling'], true)) {
+                $reasons['run_cancelled'] = 'This run was cancelled.';
+            }
             if ($liveDraft) {
                 if ($mode !== FeedMode::LIVE_FEEDS) {
                     $reasons['run_mode'] = 'Only live-feed runs can make a confirmed live draft.';

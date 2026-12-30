@@ -40,11 +40,22 @@ The app targets PHP 8.3+. The live plan currently reports PHP 8.2.37. Do not cha
 
 The staging deploy runs `bin/scheduler.php` and `bin/worker.php --max-seconds=120` once, then writes `storage/worker-once.stamp` in the private staging folder so later deploys skip that pass. A later deploy can run `bin/scheduler.php --ignore-time` once, so today's edition is created before 04:30 Europe/London, then writes `storage/worker-now.stamp`. One further deploy pass requeues runs that stopped at blocked research, runs the worker once, and writes `storage/worker-research.stamp`. A later pass does the same for runs that stopped at blocked script and writes `storage/worker-script.stamp`. A later pass requeues runs that stopped at blocked synthesis and writes `storage/worker-synthesise.stamp`. A later pass requeues runs that stopped at blocked assembly and writes `storage/worker-assemble.stamp`. A later pass requeues runs that stopped at blocked artwork and writes `storage/worker-artwork.stamp`. A later pass requeues runs that stopped at blocked packaging and writes `storage/worker-package.stamp`. A later pass requeues runs that stopped at blocked validation and writes `storage/worker-validate.stamp`. If the staging deploy cannot read the host key, it retries a few times before stopping. None of these passes installs a recurring cron. The ordinary scheduler still waits until 04:30.
 
-Until cron is installed, the staging dashboard button **Run worker now** runs one scheduler tick and one worker pass of up to 20 seconds. It does not install cron. A live-feed run from that pass spends at most 12 seconds fetching feeds, so the hosting account needs outbound HTTPS to those publishers.
+The staging dashboard button **Run worker now** runs one worker pass of up to 20 seconds for manual runs. While automatic runs are off it also runs one old scheduler tick. It does not install cron. A live-feed run from that pass spends at most 12 seconds fetching feeds, so the hosting account needs outbound HTTPS to those publishers.
 
-Cron, when installed later:
+## Cron
 
-- every 5 minutes: `php bin/scheduler.php` then `php bin/worker.php --max-seconds=120`
-- daily: `php bin/cleanup.php`, `php bin/backup.php`, `php bin/health.php`
+The default `php` on this account is PHP 8.1, so cron must call the PHP 8.3 binary that the staging deploy uses. In hPanel open **Advanced → Cron Jobs**, choose **Custom**, set the schedule to every minute (`* * * * *`) and use:
 
-Evaluate editions in Europe/London. Hostinger cron is UTC.
+```
+/opt/alt/php83/usr/bin/php /home/<user>/domains/niklouch.com/morning-brief/staging/bin/cron.php
+```
+
+The Schedule page shows this command with the account's real path filled in. Each tick works for about 90 seconds, does not start a step that could pass 300 seconds, and skips itself while another tick is running. Installing it spends nothing until automatic runs are turned on. Do not schedule `bin/scheduler.php`, which creates the old daily fixture runs.
+
+Optional daily jobs, with the same PHP binary and folder: `bin/cleanup.php`, `bin/backup.php`, `bin/health.php`.
+
+Scheduled runs are evaluated in Europe/London. Hostinger cron is UTC.
+
+## Email
+
+Outbound port 25 is closed, so SMTP notifications use port 465 (TLS) or 587 (STARTTLS). Save the SMTP password under provider setup credentials and the host, port, username, sender and recipient under models. Send a test from the Notifications page.

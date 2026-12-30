@@ -2,6 +2,7 @@
 <h1>Run inspector</h1>
 <p><?= $e($run['public_id']) ?> · <?= $e($run['state']) ?></p>
 <?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?>
+<?php include __DIR__ . '/automatic-run.php'; ?>
 <?php if ($live): ?><?php include __DIR__ . '/finish.php'; ?><?php include __DIR__ . '/live-audio.php'; ?><?php endif; ?>
 <?php include __DIR__ . ($live ? '/live-feeds.php' : '/fixture-preview.php'); ?>
 <?php if ($live): ?><?php include __DIR__ . '/live-draft.php'; ?><?php endif; ?>
@@ -39,7 +40,7 @@
     <ol class="studio-list">
     <?php foreach ($selections as $card): ?>
         <li class="studio-card">
-            <p class="kicker">Rank <?= (int) $card['rank'] ?> · score <?= $e((string) $card['score']) ?> · <?= (int) $card['included'] ? 'Included' : 'Not included' ?></p>
+            <p class="kicker">Rank <?= (int) $card['rank'] ?> · score <?= $e((string) $card['score']) ?> · <?= (int) $card['included'] ? 'Included' : 'Not included' ?><?= isset($card['reasons']['memory']) ? ' · ' . ($card['classification'] === 'update' ? 'Update' : 'Already covered') : '' ?></p>
             <h2><?= $e($card['canonical_title']) ?></h2>
             <?php if (!empty($card['reasons']['reasons'][0])): ?><p class="muted-admin"><?= $e((string) $card['reasons']['reasons'][0]) ?></p><?php endif; ?>
             <ul class="plain">

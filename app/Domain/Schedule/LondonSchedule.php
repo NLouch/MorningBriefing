@@ -12,15 +12,24 @@ final class LondonSchedule
         $utc = new \DateTimeZone('UTC');
         $start = new \DateTimeImmutable($localDate . ' 00:00:00', $tz);
         $end = $start->modify('+1 day');
+        $from = $start->getTimestamp();
+        $to = $end->getTimestamp();
+        $wall = (new \DateTimeImmutable($localDate . ' ' . $hhmm . ':00', $utc))->getTimestamp();
+        $offsets = [];
+        foreach ($tz->getTransitions($from, $to) ?: [] as $t) {
+            $offsets[(int) $t['offset']] = true;
+        }
         $matches = [];
-        for ($cursor = $start->setTimezone($utc); $cursor < $end->setTimezone($utc); $cursor = $cursor->modify('+1 minute')) {
-            $local = $cursor->setTimezone($tz);
-            if ($local->format('Y-m-d') === $localDate && $local->format('H:i') === $hhmm) {
-                $matches[] = $local;
+        foreach (array_keys($offsets) as $offset) {
+            $at = $wall - $offset;
+            $local = (new \DateTimeImmutable('@' . $at))->setTimezone($tz);
+            if ($at >= $from && $at < $to && $local->format('Y-m-d H:i') === $localDate . ' ' . $hhmm) {
+                $matches[$at] = $local;
             }
         }
         if ($matches !== []) {
-            return $matches[0];
+            ksort($matches);
+            return reset($matches);
         }
 
         $probe = new \DateTimeImmutable($localDate . ' 00:00:00', $tz);
