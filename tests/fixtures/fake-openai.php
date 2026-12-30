@@ -71,5 +71,19 @@ function fake_openai_completed(string $id, array $output, int $in = 1000, int $o
 
 function fake_openai_image(): array
 {
-    return ['created' => time(), 'data' => [['b64_json' => base64_encode((string) file_get_contents(__DIR__ . '/fake-art.jpg'))]], 'usage' => ['input_tokens' => 120, 'output_tokens' => 1000]];
+    $bytes = (string) file_get_contents(__DIR__ . '/fake-art.jpg');
+    if (function_exists('imagecreatetruecolor') && function_exists('imagejpeg')) {
+        $src = @imagecreatefromstring($bytes);
+        if ($src !== false) {
+            $side = 816;
+            $img = imagecreatetruecolor($side, $side);
+            imagecopyresampled($img, $src, 0, 0, 0, 0, $side, $side, imagesx($src), imagesy($src));
+            ob_start();
+            imagejpeg($img, null, 85);
+            $bytes = (string) ob_get_clean();
+            imagedestroy($img);
+            imagedestroy($src);
+        }
+    }
+    return ['created' => time(), 'data' => [['b64_json' => base64_encode($bytes)]], 'usage' => ['input_tokens' => 120, 'output_tokens' => 1267]];
 }

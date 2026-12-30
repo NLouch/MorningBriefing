@@ -177,6 +177,7 @@ final class FinishService
         $plan = [
             'audio' => $audioMode, 'art' => $artMode, 'mix_id' => (int) ($mix['artifact_id'] ?? 0), 'script_id' => (int) ($mix['plan']['script_id'] ?? 0),
             'region' => $this->setup->options('assembler')['region'], 'image_model' => $model,
+            'image_size' => OpenAiResponses::IMAGE_SIZE, 'image_quality' => OpenAiResponses::IMAGE_QUALITY,
             'prices' => ['cloudconvert' => $ccPrice, 'image' => $imgPrice], 'calls' => $calls, 'programme' => $programme,
         ];
         $spend = $this->gate->spend($runId);
@@ -316,7 +317,10 @@ final class FinishService
             throw new \UnexpectedValueException('This paid step was not confirmed.');
         }
         $price = $this->setup->price($role);
-        if ($price === null || $price['pricing_version'] !== $job['plan']['prices'][$role]['version'] || ($role === 'image' && $this->setup->model('image') !== $job['plan']['image_model'])) {
+        $imageChanged = $role === 'image' && ($this->setup->model('image') !== $job['plan']['image_model']
+            || (isset($job['plan']['image_size']) && $job['plan']['image_size'] !== OpenAiResponses::IMAGE_SIZE)
+            || (isset($job['plan']['image_quality']) && $job['plan']['image_quality'] !== OpenAiResponses::IMAGE_QUALITY));
+        if ($price === null || $price['pricing_version'] !== $job['plan']['prices'][$role]['version'] || $imageChanged) {
             throw new \UnexpectedValueException('The provider setup changed after you confirmed. Review the estimate again.');
         }
         $key = 'finish:' . $job['id'] . ':' . $job['round'] . ':' . $phase . ':' . $attempt;
@@ -479,7 +483,7 @@ final class FinishService
             return;
         }
         $model = $job['plan']['image_model'];
-        $r = $this->openai->image($key, OpenAiResponses::imageRequest($model, $prompt));
+        $r = $this->openai->image($key, OpenAiResponses::imageRequest($model, $prompt, (string) ($job['plan']['image_size'] ?? OpenAiResponses::IMAGE_SIZE), (string) ($job['plan']['image_quality'] ?? OpenAiResponses::IMAGE_QUALITY)));
         unset($job['work']['call']);
         if ($r['status'] === 200) {
             $usage = is_array($r['json']['usage'] ?? null) ? $r['json']['usage'] : [];
@@ -490,7 +494,7 @@ final class FinishService
             $bytes = is_string($b64) ? base64_decode($b64, true) : false;
             if (is_string($bytes) && EpisodeCover::usableArtwork($bytes)) {
                 $mime = EpisodeCover::inspect($bytes)['mime'];
-                $id = $this->artifacts->put('episode_art', substr($mime, 6), $mime, $bytes, ['model' => $model, 'prompt' => $prompt, 'usage' => $usage]);
+                $id = $this->artifacts->put('episode_art', substr($mime, 6), $mime, $bytes, ['model' => $model, 'prompt' => $prompt, 'usage' => $usage, 'size' => $job['plan']['image_size'] ?? OpenAiResponses::IMAGE_SIZE, 'quality' => $job['plan']['image_quality'] ?? OpenAiResponses::IMAGE_QUALITY]);
                 $job['work']['art'] = ['artifact_id' => $id, 'model' => $model];
             } else {
                 $job['work']['art_error'] = 'OpenAI returned an unusable image.';

@@ -91,7 +91,8 @@ final class OpenAiAdapter extends AbstractLiveAdapter
         $payload = json_encode([
             'model' => $this->modelId,
             'prompt' => (string) ($request['prompt'] ?? ''),
-            'size' => '1024x1024',
+            'size' => OpenAiResponses::IMAGE_SIZE,
+            'quality' => OpenAiResponses::IMAGE_QUALITY,
         ], JSON_UNESCAPED_SLASHES);
         $response = $this->http->request('POST', rtrim($this->baseUrl, '/') . '/images/generations', [
             'Authorization' => 'Bearer ' . $this->apiKey,
