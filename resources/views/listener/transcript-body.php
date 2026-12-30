@@ -4,8 +4,8 @@ $tp = $episode['package'];
 ?>
 <div class="transcript" data-transcript>
     <div class="transcript-tools">
-        <label>Search the transcript <input type="search" data-transcript-search></label>
-        <?php if (!empty($seekable)): ?><label class="check"><input type="checkbox" data-follow> <span>Follow playback</span></label><?php endif; ?>
+        <label class="search-field"><span class="visually-hidden">Search the transcript</span><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input class="form-control" type="search" data-transcript-search placeholder="Search the transcript"></label>
+        <?php if (!empty($seekable)): ?><label class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" data-follow> <span class="form-check-label">Follow playback</span></label><?php endif; ?>
     </div>
     <p class="muted" data-transcript-empty hidden>No lines match that search.</p>
     <?php foreach ($tp['chapters'] as $ch): ?>

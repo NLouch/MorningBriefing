@@ -156,7 +156,7 @@ final class SettingsController
             $accent = '#1CB9A5';
         }
         $ink = self::contrast('#06221E', $accent) >= self::contrast('#FFFFFF', $accent) ? '#06221E' : '#FFFFFF';
-        return ":root{--accent:{$accent};--bg:{$canvas}}.listener .button,.listener button:not(.text-btn):not(.link-btn){color:{$ink}}";
+        return ":root{--accent:{$accent};--on-accent:{$ink};--canvas:{$canvas}}";
     }
 
     public static function themeVersion(array $programme): string

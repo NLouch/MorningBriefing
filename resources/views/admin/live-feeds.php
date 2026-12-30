@@ -7,7 +7,7 @@
     $earlyCutoff = !empty($run['cutoff_at']) && ($run['cutoff_at'] ?? null) === ($run['scheduled_at'] ?? null);
     $pendingRun = in_array($run['state'] ?? '', ['queued', 'running', 'waiting_retry'], true);
 ?>
-<section class="live-feeds" aria-label="Live-feed run">
+<section class="card live-feeds" aria-label="Live-feed run">
     <p class="live-kicker">Live-feed run · real news</p>
     <h2>Real stories from your feeds</h2>
     <?php if (!empty($automatic)): ?>
@@ -23,7 +23,7 @@
     <?php if ($pendingRun && empty($automatic)): ?>
         <form method="post" action="<?= $e($url('/admin/worker')) ?>">
             <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
-            <button type="submit">Run worker now</button>
+            <button class="btn btn-primary" type="submit">Run worker now</button>
         </form>
     <?php endif; ?>
     <?php if ($feedResults !== []): ?>

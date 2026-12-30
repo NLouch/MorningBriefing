@@ -1,14 +1,19 @@
-document.querySelectorAll("[data-toggle]").forEach((button) => {
-  const target = document.querySelector(button.getAttribute("data-toggle"));
-  if (!target) return;
-  const setOpen = (open) => {
-    target.classList.toggle("open", open);
-    button.setAttribute("aria-expanded", open ? "true" : "false");
-    button.textContent = open ? "Close" : "Menu";
+document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
+  const html = document.documentElement;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const sync = () => {
+    const light = html.getAttribute("data-bs-theme") === "light";
+    button.setAttribute("aria-pressed", light ? "true" : "false");
+    button.title = light ? "Switch to dark mode" : "Switch to light mode";
+    if (meta) meta.setAttribute("content", getComputedStyle(document.body).backgroundColor);
   };
-  button.addEventListener("click", () => setOpen(!target.classList.contains("open")));
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") setOpen(false);
+  button.hidden = false;
+  sync();
+  button.addEventListener("click", () => {
+    const next = html.getAttribute("data-bs-theme") === "light" ? "dark" : "light";
+    html.setAttribute("data-bs-theme", next);
+    try { localStorage.setItem("mb-theme", next); } catch (error) {}
+    sync();
   });
 });
 
@@ -241,6 +246,46 @@ if (root) {
     applySpeed();
     try { localStorage.setItem("mb-speed", speed.value); } catch (error) {}
   });
+  const toggle = root.querySelector("[data-toggle-play]");
+  const scrub = root.querySelector("[data-scrub]");
+  const seekbar = root.querySelector("[data-seekbar]");
+  const elapsed = root.querySelector("[data-elapsed]");
+  const remaining = root.querySelector("[data-remaining]");
+  const clock = (seconds) => {
+    const t = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(t / 3600);
+    const m = Math.floor((t % 3600) / 60);
+    const s = String(t % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+  };
+  const total = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : Number(seekbar.max));
+  let dragging = false;
+  const paint = (at) => {
+    const end = total();
+    seekbar.max = String(Math.max(1, Math.round(end)));
+    if (!dragging) seekbar.value = String(Math.round(at));
+    seekbar.style.setProperty("--fill", `${Math.min(100, (at / end) * 100)}%`);
+    seekbar.setAttribute("aria-valuetext", `${clock(at)} of ${clock(end)}`);
+    elapsed.textContent = clock(at);
+    remaining.textContent = `-${clock(end - at)}`;
+  };
+  const playing = () => {
+    const on = !audio.paused && !audio.ended;
+    root.classList.toggle("is-playing", on);
+    toggle.setAttribute("aria-label", on ? "Pause" : "Play");
+    toggle.querySelector("i").className = `fa-solid ${on ? "fa-pause" : "fa-play"}`;
+  };
+  audio.controls = false;
+  root.classList.add("is-enhanced");
+  toggle.hidden = false;
+  scrub.hidden = false;
+  toggle.addEventListener("click", () => { audio.paused ? audio.play().catch(() => {}) : audio.pause(); });
+  ["play", "pause", "ended"].forEach((name) => audio.addEventListener(name, playing));
+  ["timeupdate", "seeked", "loadedmetadata", "durationchange"].forEach((name) => audio.addEventListener(name, () => { if (!dragging) paint(audio.currentTime); }));
+  seekbar.addEventListener("input", () => { dragging = true; paint(Number(seekbar.value)); });
+  seekbar.addEventListener("change", () => { dragging = false; audio.currentTime = Number(seekbar.value); paint(audio.currentTime); });
+  playing();
+  paint(audio.currentTime);
   document.querySelectorAll("[data-play-episode]").forEach((b) => {
     b.addEventListener("click", () => { audio.paused ? audio.play().catch(() => {}) : audio.pause(); });
     audio.addEventListener("play", () => { b.textContent = "Pause"; });

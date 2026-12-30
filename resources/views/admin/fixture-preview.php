@@ -1,6 +1,6 @@
 <?php if (!empty($assembly['id']) || !empty($artwork['id']) || !empty($validation['checks'])): ?>
-    <section class="fixture-preview" aria-label="Fixture preview">
-        <p class="notice-admin">This is labelled fixture material, made for testing. It cannot become a published edition.</p>
+    <section class="card fixture-preview" aria-label="Fixture preview">
+        <p class="alert alert-warning notice-admin">This is labelled fixture material, made for testing. It cannot become a published edition.</p>
         <?php if (!empty($assembly['id']) || !empty($artwork['id'])): ?>
         <div class="fixture-preview-body<?= !empty($artwork['id']) ? ' has-artwork' : '' ?>">
             <?php if (!empty($artwork['id'])): ?>

@@ -8,34 +8,34 @@ $form = static function (array $r, bool $isOld) use ($e, $csrf, $old): void {
         <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
         <?php if (!empty($r['id'])): ?><input type="hidden" name="id" value="<?= (int) $r['id'] ?>"><?php endif; ?>
         <div class="field-row">
-            <label>Written phrase <input name="phrase" maxlength="120" required value="<?= $e($val('phrase')) ?>"></label>
-            <label>Spoken as <input name="speak_as" maxlength="120" required value="<?= $e($val('speak_as')) ?>"></label>
+            <label>Written phrase <input class="form-control" name="phrase" maxlength="120" required value="<?= $e($val('phrase')) ?>"><small class="form-text">The word as it appears in the script.</small></label>
+            <label>Spoken as <input class="form-control" name="speak_as" maxlength="120" required value="<?= $e($val('speak_as')) ?>"><small class="form-text">Spell it the way it should sound.</small></label>
         </div>
-        <div class="page-actions">
-            <label class="check"><input type="checkbox" name="case_sensitive" value="1" <?= $on('case_sensitive', false) ? 'checked' : '' ?>> <span>Match case</span></label>
-            <label class="check"><input type="checkbox" name="enabled" value="1" <?= $on('enabled', true) ? 'checked' : '' ?>> <span>Enabled</span></label>
+        <div class="page-actions check-row">
+            <label class="check"><input class="form-check-input" type="checkbox" name="case_sensitive" value="1" <?= $on('case_sensitive', false) ? 'checked' : '' ?>> <span>Match case</span></label>
+            <label class="check"><input class="form-check-input" type="checkbox" name="enabled" value="1" <?= $on('enabled', true) ? 'checked' : '' ?>> <span>Enabled</span></label>
         </div>
-        <button type="submit"><?= empty($r['id']) ? 'Add rule' : 'Save rule' ?></button>
+        <button class="btn btn-primary" type="submit"><?= empty($r['id']) ? 'Add rule' : 'Save rule' ?></button>
     </form>
 <?php }; ?>
-<h1>Pronunciation</h1>
+<?php $head = ['spell-check', 'Pronunciation', 'Teach the presenters how to say names and tricky words.']; include __DIR__ . '/page-header.php'; ?>
 <?php include __DIR__ . '/settings-notice.php'; ?>
-<p>Rules change how words are spoken. The transcript keeps the written form. Changes apply to the next review audio you confirm.</p>
-<section class="setup-card">
-    <h2>New rule</h2>
+<p class="alert alert-info info-note">Rules change how words are spoken. The transcript keeps the written form. Changes apply to the next review audio you confirm.</p>
+<section class="card setup-card">
+    <h2><i class="fa-solid fa-plus" aria-hidden="true"></i> New rule</h2>
     <?php $form([], $oldId === 0); ?>
 </section>
-<?php if ($rules === []): ?><p class="empty">No pronunciation rules yet.</p><?php endif; ?>
+<?php if ($rules === []): ?><p class="empty empty-state">No pronunciation rules yet.</p><?php endif; ?>
 <?php foreach ($rules as $r): $isOld = $oldId === (int) $r['id']; ?>
-<details class="setup-card" <?= $isOld ? 'open' : '' ?>>
+<details class="card setup-card" <?= $isOld ? 'open' : '' ?>>
     <summary><strong><?= $e($r['phrase']) ?></strong> → <?= $e($r['speak_as']) ?><?= (int) $r['enabled'] ? '' : ' · off' ?></summary>
     <?php $form($r, $isOld); ?>
     <form method="post" class="page-actions">
         <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
         <input type="hidden" name="id" value="<?= (int) $r['id'] ?>">
         <input type="hidden" name="action" value="delete">
-        <label class="check"><input type="checkbox" name="confirm" value="1" required> <span>Delete this rule</span></label>
-        <button type="submit" class="text-btn">Delete</button>
+        <label class="check"><input class="form-check-input" type="checkbox" name="confirm" value="1" required> <span>Delete this rule</span></label>
+        <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
     </form>
 </details>
 <?php endforeach; ?>

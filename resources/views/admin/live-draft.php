@@ -6,12 +6,12 @@ $ldMoney = static fn (int $m): string => $m > 0 && $m < 10000 ? 'under £0.01' :
 $ldAbout = static fn (int $m): string => Money::gbpFromMicros(max($m > 0 ? 10000 : 0, (int) (round($m / 10000) * 10000)));
 $ldUrl = $url('/admin/runs/' . $run['public_id'] . '/live-draft');
 if ($d !== null || !empty($ld['eligible'])): ?>
-<section class="live-feeds live-draft" id="live-draft" aria-label="Live draft">
+<section class="card live-feeds live-draft" id="live-draft" aria-label="Live draft">
     <p class="live-kicker">Live draft · not published</p>
     <h2>Live research and script</h2>
     <?php if ($d === null): ?>
         <p>Research the included stories and write a two-presenter script with OpenAI. You will see the estimated cost before anything is spent.</p>
-        <p><a class="button" href="<?= $e($ldUrl) ?>">Review cost</a></p>
+        <p><a class="btn btn-primary" href="<?= $e($ldUrl) ?>">Review cost</a></p>
     <?php else: $pr = $ld['progress']; ?>
         <p class="muted-admin">This is an unpublished draft. Publication stays off. Research uses <?= isset($d['plan']['version']) ? 'headlines and short source excerpts' : 'the stored feed headlines and short summaries only' ?>.</p>
         <p><?= isset($live_audio) && $live_audio !== null ? 'Run spend' : 'Spent' ?> <?= $e($ldMoney($ld['spend']['committed'])) ?><?= $ld['spend']['reserved'] > 0 ? ' · ' . $e($ldMoney($ld['spend']['reserved'])) . ' reserved' : '' ?> <span class="muted-admin">· estimated <?= $e($ldAbout((int) $d['estimate_micros'])) ?>, limit for this confirmation <?= $e(Money::gbpFromMicros((int) (ceil((int) $d['ceiling_micros'] / 10000) * 10000))) ?></span></p>
@@ -20,14 +20,14 @@ if ($d !== null || !empty($ld['eligible'])): ?>
                 <input type="hidden" name="_csrf" value="<?= $e($csrf) ?>">
                 <p role="status" aria-live="polite" data-live-draft-label><?= $e($pr['label']) ?></p>
                 <progress max="<?= (int) $pr['total'] ?>" value="<?= (int) $pr['done'] ?>" aria-label="Live draft progress"></progress>
-                <button type="submit" class="text-btn">Check progress</button>
+                <button type="submit" class="btn btn-outline-secondary text-btn">Check progress</button>
             </form>
             <p class="muted-admin"><?= ($automatic['state'] ?? '') === 'active' ? 'The cron job is carrying this run forward. You can close this page.' : 'Keep this page open. Each request runs on OpenAI\'s side and progress updates automatically.' ?></p>
         <?php elseif ($d['state'] === 'failed'): ?>
-            <p class="error" role="alert"><?= $e((string) $d['error_summary']) ?></p>
-            <?php if ($ld['eligible']): ?><p><a class="button" href="<?= $e($ldUrl) ?>">Review cost to try again</a></p><?php endif; ?>
+            <p class="alert alert-danger error" role="alert"><?= $e((string) $d['error_summary']) ?></p>
+            <?php if ($ld['eligible']): ?><p><a class="btn btn-primary" href="<?= $e($ldUrl) ?>">Review cost to try again</a></p><?php endif; ?>
         <?php else: ?>
-            <p class="ok-text">The live draft is ready for review. <a href="#live-audio">Go to review audio</a></p>
+            <p class="alert alert-success ok-text">The live draft is ready for review. <a href="#live-audio">Go to review audio</a></p>
         <?php endif; ?>
 
         <?php $wx = $d['plan']['weather']['result'] ?? null; if ($wx !== null): ?>
