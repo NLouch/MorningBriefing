@@ -82,6 +82,18 @@ final class DealFilterTest extends TestCase
         }
         $pdo->exec("DELETE FROM settings WHERE `key` = 'deal_filter'");
         $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+        mb_close_db($this->app->db);
+    }
+
+    public function testDroppingABootedAppReleasesItsDatabaseConnection(): void
+    {
+        $probe = new PDO((string) $this->app->config['db']['dsn'], (string) $this->app->config['db']['user'], (string) $this->app->config['db']['password']);
+        $connected = static fn (): int => (int) $probe->query("SHOW STATUS LIKE 'Threads_connected'")->fetch()['Value'];
+        $before = $connected();
+        $app = mb_boot();
+        $this->assertGreaterThan($before, $connected());
+        unset($app);
+        $this->assertSame($before, $connected());
     }
 
     public function testFilterIsOffByDefaultAndTheSourcesPageExplainsIt(): void

@@ -24,6 +24,11 @@ final class UiLayoutTest extends TestCase
         $this->cookies = ['mb_session' => $this->app->auth->issueSession(1), 'mb_csrf' => str_repeat('b', 64)];
     }
 
+    protected function tearDown(): void
+    {
+        mb_close_db($this->app->db);
+    }
+
     public function testEveryNewsroomPageHasAHeaderAndOpensItsSection(): void
     {
         foreach (AdminUi::MENU as $section => $group) {

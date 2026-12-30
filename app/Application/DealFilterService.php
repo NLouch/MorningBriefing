@@ -30,7 +30,6 @@ final class DealFilterService
         private readonly SetupService $setup,
         private readonly PaidCallGate $gate,
         private readonly OpenAiResponses $openai,
-        private readonly SelectionService $selection,
         private readonly Audit $audit,
         private readonly Clock $clock,
         private readonly Logger $logger,
@@ -97,14 +96,15 @@ final class DealFilterService
     /**
      * Prepares the filter for a live run that has reached selection.
      * Returns ready when selection may proceed, or wait when it must not.
+     *
+     * @param list<array<string, mixed>> $candidates Live articles selection would consider.
      */
-    public function beforeSelect(int $runId): string
+    public function beforeSelect(int $runId, array $candidates): string
     {
         $existing = $this->forRun($runId);
         if ($existing !== null) {
             return in_array($existing['state'], ['done', 'skipped'], true) ? 'ready' : 'wait';
         }
-        $candidates = $this->selection->liveEligible($runId);
         $modes = $this->sourceModes();
         $items = [];
         foreach ($candidates as $article) {

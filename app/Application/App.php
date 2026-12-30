@@ -101,7 +101,7 @@ final class App
         $this->gate = new PaidCallGate($this->db, $this->setup, $this->adapters, $this->clock);
         $probe = $probeFactory !== null ? $probeFactory($this->setup) : new ProviderProbe($this->setup);
         $openai ??= \MorningBrief\Infrastructure\Adapters\OpenAiResponses::fromConfig($config);
-        $this->dealFilter = new DealFilterService($this->db, $this->settings, $this->setup, $this->gate, $openai, $this->selection, $this->audit, $this->clock, $this->logger, (string) $config['key']);
+        $this->dealFilter = new DealFilterService($this->db, $this->settings, $this->setup, $this->gate, $openai, $this->audit, $this->clock, $this->logger, (string) $config['key']);
         $this->selection->setDealFilter($this->dealFilter);
         $this->worker = new WorkerService($this->db, $this->settings, $this->adapters, $this->clock, $this->logger, $this->ingest, $this->selection, $this->research, $this->script, $this->synthesise, $this->assemble, $this->artwork, $this->package, $this->validate, $this->publish, deals: $this->dealFilter);
         $this->weather = new WeatherService($this->settings, $this->setup, $forecast ?? \MorningBrief\Infrastructure\Adapters\MetOfficeForecast::fromConfig($config), $this->clock);

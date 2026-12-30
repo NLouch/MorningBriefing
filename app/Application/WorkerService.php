@@ -156,7 +156,7 @@ final class WorkerService
      */
     private function executeLiveFeeds(array $unit, string $stage): void
     {
-        if ($stage === 'select' && $this->deals !== null && $this->deals->beforeSelect((int) $unit['run_id']) === 'wait') {
+        if ($stage === 'select' && $this->deals !== null && $this->deals->beforeSelect((int) $unit['run_id'], $this->selection->liveEligible((int) $unit['run_id'])) === 'wait') {
             $this->db->pdo()->prepare('UPDATE stage_runs SET state = ?, lease_token = NULL, lease_until = NULL, progress_json = ? WHERE id = ? AND lease_token = ?')
                 ->execute(['pending', json_encode(['note' => 'Waiting for the deal and advert filter.', 'feed_mode' => FeedMode::LIVE_FEEDS], JSON_UNESCAPED_SLASHES), $unit['id'], $unit['lease_token']]);
             $this->db->pdo()->prepare('UPDATE runs SET heartbeat_at = ?, current_stage = ? WHERE id = ?')->execute([$this->db->now(), 'select', $unit['run_id']]);

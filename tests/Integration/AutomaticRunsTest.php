@@ -221,6 +221,7 @@ final class AutomaticRunsTest extends TestCase
             $pdo->exec('UPDATE topics SET enabled = 1 WHERE id IN (' . implode(',', array_map('intval', $this->enabledTopics)) . ')');
         }
         $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+        mb_close_db($this->app->db);
     }
 
     private function resetSetup(): void

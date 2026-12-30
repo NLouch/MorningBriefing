@@ -8,7 +8,7 @@ use PDO;
 
 final class Database
 {
-    private PDO $pdo;
+    private ?PDO $pdo;
 
     public function __construct(string $dsn, string $user, string $password)
     {
@@ -27,7 +27,15 @@ final class Database
 
     public function pdo(): PDO
     {
+        if ($this->pdo === null) {
+            throw new \RuntimeException('Database connection is closed.');
+        }
         return $this->pdo;
+    }
+
+    public function close(): void
+    {
+        $this->pdo = null;
     }
 
     public function now(): string

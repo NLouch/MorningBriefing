@@ -66,6 +66,7 @@ final class LiveFeedRunTest extends TestCase
             $pdo->exec('UPDATE topics SET enabled = 1 WHERE id IN (' . implode(',', array_map('intval', $this->enabledTopics)) . ')');
         }
         $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+        mb_close_db($this->app->db);
     }
 
     private function boot(string $now, array $overrides = []): App
@@ -215,6 +216,7 @@ final class LiveFeedRunTest extends TestCase
             $this->assertSame(0, (int) $this->pdo->query("SELECT COUNT(*) FROM {$table} WHERE run_id = {$id}")->fetchColumn());
         }
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM episodes WHERE edition_id = ' . (int) $run['edition_id'])->fetchColumn());
+        mb_close_db($live->db);
 
         // A fixture run on the same day neither fetches real feeds nor selects their articles.
         $this->fetched = [];
@@ -265,6 +267,7 @@ final class LiveFeedRunTest extends TestCase
         $run = $this->latestRun();
         $this->assertSame('failed', $run['state']);
         $this->assertSame('live_feeds_failed', $run['error_code']);
+        mb_close_db($app->db);
     }
 
     public function testSourcesCanBeEditedAndDisabled(): void

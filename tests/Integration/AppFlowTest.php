@@ -21,6 +21,11 @@ final class AppFlowTest extends TestCase
         }
     }
 
+    protected function tearDown(): void
+    {
+        mb_close_db($this->app->db);
+    }
+
     public function testUnauthenticatedTodayRedirectsToLogin(): void
     {
         $response = $this->app->handle($this->request('GET', '/'));
