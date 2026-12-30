@@ -63,6 +63,25 @@
   const step = document.querySelector(".setup-steps [aria-current]");
   if (step) step.parentElement.scrollLeft = step.offsetLeft - step.parentElement.offsetLeft - 16;
 
+  document.querySelectorAll("[data-voice-picker]").forEach((card) => {
+    const select = card.querySelector("[data-voice-select]");
+    const name = card.querySelector("[data-voice-display]");
+    const meta = card.querySelector("[data-voice-meta]");
+    if (!select || !name) return;
+    let lastAuto = name.value;
+    const apply = () => {
+      const option = select.selectedOptions[0];
+      const chosen = option && option.dataset.voiceName ? option.dataset.voiceName : "";
+      if (meta) meta.textContent = option && option.dataset.voiceDetail ? option.dataset.voiceDetail : (option && option.value && !option.dataset.voiceName ? "This saved voice is no longer in the ElevenLabs account." : "");
+      if (chosen && (name.value === "" || name.value === lastAuto)) {
+        name.value = chosen;
+        lastAuto = chosen;
+      }
+    };
+    select.addEventListener("change", apply);
+    if (name.value === "") apply();
+  });
+
   if (!still) {
     document.querySelectorAll("[data-count]").forEach((el) => {
       const end = Number(el.dataset.count);

@@ -26,6 +26,7 @@ final class SetupController
         'removed' => 'Credential removed.',
         'models' => 'Provider settings saved.',
         'voices' => 'Voices saved.',
+        'voices_refreshed' => 'Voices refreshed from ElevenLabs. Listing voices does not use credits.',
         'budget' => 'Budget limits saved.',
         'price' => 'Price saved.',
         'cleared' => 'Price cleared.',
@@ -39,6 +40,7 @@ final class SetupController
         private readonly Audit $audit,
         private readonly View $view,
         private readonly string $basePath,
+        private readonly ElevenLabsVoiceCatalog $voices,
     ) {
     }
 
@@ -76,6 +78,7 @@ final class SetupController
             'overview' => $overview,
             'gates' => $gates,
             'voices' => $this->setup->voices(),
+            'voice_catalog' => $step === 'voices' ? $this->voices->list(false) : ['ok' => false, 'voices' => [], 'message' => null, 'cached' => false, 'fetched_at' => null, 'fallback' => true],
             'budgets' => $this->setup->budgets(),
             'spend' => $this->gate->spend(),
             'smtp' => $this->setup->options('notify'),
@@ -102,6 +105,9 @@ final class SetupController
                 }
                 $replacing = isset($this->setup->store()->saved()[$name]);
                 $this->setup->saveCredential($name, $in('credential'));
+                if ($name === 'elevenlabs') {
+                    $this->voices->clear();
+                }
                 $this->audit->record($userId, $replacing ? 'setup.credential.replace' : 'setup.credential.save', 'credential', $name);
                 return 'credential';
             case 'remove_credential':
@@ -115,6 +121,9 @@ final class SetupController
                 if ($this->setup->removeCredential($name)) {
                     $this->audit->record($userId, 'setup.credential.remove', 'credential', $name);
                 }
+                if ($name === 'elevenlabs') {
+                    $this->voices->clear();
+                }
                 return 'removed';
             case 'save_models':
                 $this->setup->saveModels($post);
@@ -125,9 +134,32 @@ final class SetupController
                 $this->audit->record($userId, 'setup.models', 'providers', null, $models);
                 return 'models';
             case 'save_voices':
-                $this->setup->saveVoices($post, $userId);
+                $merged = $post;
+                $listed = [];
+                foreach ($this->voices->list(false)['voices'] as $choice) {
+                    $listed[$choice['id']] = $choice['name'];
+                }
+                foreach (SetupService::PRESENTERS as $slot) {
+                    $manual = trim((string) ($post['voice_id_manual_' . $slot] ?? ''));
+                    if ($manual !== '') {
+                        $merged['voice_id_' . $slot] = $manual;
+                    }
+                    $id = trim((string) ($merged['voice_id_' . $slot] ?? ''));
+                    $name = trim((string) ($merged['voice_name_' . $slot] ?? ''));
+                    if ($name === '' && isset($listed[$id])) {
+                        $merged['voice_name_' . $slot] = $listed[$id];
+                    }
+                }
+                $this->setup->saveVoices($merged, $userId);
                 $this->audit->record($userId, 'setup.voices', 'voices', null, array_map(static fn (?array $v): ?string => $v['external_voice_id'] ?? null, $this->setup->voices()));
                 return 'voices';
+            case 'refresh_voices':
+                $list = $this->voices->list(true);
+                $this->audit->record($userId, 'setup.voices.refresh', 'voices', null, ['ok' => $list['ok'], 'count' => count($list['voices'])]);
+                if (!$list['ok']) {
+                    throw new \InvalidArgumentException((string) ($list['message'] ?? 'Could not load voices from ElevenLabs. You can paste a voice ID instead.'));
+                }
+                return 'voices_refreshed';
             case 'save_budget':
                 $this->setup->saveBudgets($in('monthly'), $in('run'), $in('warning'));
                 $b = $this->setup->budgets();

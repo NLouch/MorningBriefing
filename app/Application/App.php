@@ -43,6 +43,7 @@ final class App
     public ValidateService $validate;
     public PublishService $publish;
     public SetupService $setup;
+    public ElevenLabsVoiceCatalog $voiceCatalog;
     public PaidCallGate $gate;
     public DealFilterService $dealFilter;
     public LiveDraftService $liveDraft;
@@ -60,7 +61,7 @@ final class App
     private AccountController $accountController;
 
     /** @param array<string, mixed> $config */
-    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null, ?\MorningBrief\Infrastructure\Adapters\OpenAiResponses $openai = null, ?\MorningBrief\Infrastructure\Adapters\ElevenLabsSpeech $speech = null, ?\MorningBrief\Infrastructure\Adapters\CloudConvertMastering $cloud = null, ?\MorningBrief\Infrastructure\Adapters\MetOfficeForecast $forecast = null, ?\MorningBrief\Infrastructure\Adapters\SmtpMailer $mailer = null)
+    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null, ?\MorningBrief\Infrastructure\Adapters\OpenAiResponses $openai = null, ?\MorningBrief\Infrastructure\Adapters\ElevenLabsSpeech $speech = null, ?\MorningBrief\Infrastructure\Adapters\CloudConvertMastering $cloud = null, ?\MorningBrief\Infrastructure\Adapters\MetOfficeForecast $forecast = null, ?\MorningBrief\Infrastructure\Adapters\SmtpMailer $mailer = null, ?ElevenLabsVoiceCatalog $voiceCatalog = null)
     {
         date_default_timezone_set('UTC');
         $this->clock = $clock ?? new Clock();
@@ -119,7 +120,8 @@ final class App
         $this->notifications = new NotificationService($this->db, $this->settings, $this->setup, $mailer ?? \MorningBrief\Infrastructure\Adapters\SmtpMailer::fromConfig($config), $this->clock, $this->logger, (string) $config['url']);
         $this->automation = new AutomationService($this->db, $this->settings, $this->setup, $this->schedules, $this->gate, $this->worker, $this->ingest, $this->liveDraft, $this->liveAudio, $this->finish, $this->episodes, $this->notifications, $this->audit, $this->clock, $this->logger, (string) $config['key'], $this->dealFilter);
         $this->scheduleController = new ScheduleController($this->schedules, $this->automation, $this->notifications, $this->setup, $this->settings, $this->audit, $this->view, (string) ($config['base_path'] ?? ''), (string) $config['root']);
-        $this->setupController = new SetupController($this->setup, $this->gate, $probe, $this->audit, $this->view, (string) ($config['base_path'] ?? ''));
+        $this->voiceCatalog = $voiceCatalog ?? ElevenLabsVoiceCatalog::fromConfig($this->setup, $this->clock, $config);
+        $this->setupController = new SetupController($this->setup, $this->gate, $probe, $this->audit, $this->view, (string) ($config['base_path'] ?? ''), $this->voiceCatalog);
         $this->accountController = new AccountController($this->auth, $this->audit, $this->view, (string) ($config['base_path'] ?? ''), (string) $config['session']['name']);
     }
 

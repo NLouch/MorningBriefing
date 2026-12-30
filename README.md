@@ -32,7 +32,7 @@ To try real news without turning on paid providers, add an RSS or Atom feed on t
 
 ## Provider setup
 
-Open **Provider setup** in the newsroom to prepare credentials, model IDs, two presenter voices, spending limits and prices. Credentials saved in the newsroom are encrypted with a key that `php bin/migrate.php` creates once in `config/credentials.key`. Keep a safe copy of that file. A usable key set in `credentials.encryption_key` or `CREDENTIAL_ENCRYPTION_KEY` is used instead. A too-short, reused or placeholder value is ignored, and the key file is used. Provider keys can also stay in server configuration, which takes precedence. Saving setup does not start any paid call. See `docs/adr/011-provider-setup.md`.
+Open **Provider setup** in the newsroom to prepare credentials, model IDs, two presenter voices, spending limits and prices. After the ElevenLabs key is saved, the Voices step loads the voices in that account so each presenter can be chosen from a picker. Display names stay editable. If listing fails, or the key cannot read voices, paste a voice ID instead. **Refresh voices** reloads the list; listing does not use credits. Credentials saved in the newsroom are encrypted with a key that `php bin/migrate.php` creates once in `config/credentials.key`. Keep a safe copy of that file. A usable key set in `credentials.encryption_key` or `CREDENTIAL_ENCRYPTION_KEY` is used instead. A too-short, reused or placeholder value is ignored, and the key file is used. Provider keys can also stay in server configuration, which takes precedence. Saving setup does not start any paid call. See `docs/adr/011-provider-setup.md`.
 
 ## Live research and script drafts
 
@@ -42,7 +42,7 @@ Once a live-feed run has finished selection, choose **Review cost** on the run i
 
 Once a live draft is finished, the run inspector and editorial studio offer a voice sample of both presenters and a full review mix. Each needs the ElevenLabs key, a voice model, both presenter voices and a voice price in Provider setup, and each starts only after you confirm its cost. Keep the page open while the lines are voiced. Finished lines are kept, so a reload or a retry after an error continues where it stopped. The result is an unmastered review mix that only signed-in users can play, and publication stays off. See `docs/adr/013-live-audio.md`.
 
-For local previews, `OPENAI_MOCK_URL=http://127.0.0.1:8099/v1` with `APP_ENV=local` or `test` sends these requests to a mock server such as `php -S 127.0.0.1:8099 tests/fixtures/fake-openai-server.php`.
+For local previews, `OPENAI_MOCK_URL=http://127.0.0.1:8099/v1` with `APP_ENV=local` or `test` sends these requests to a mock server such as `php -S 127.0.0.1:8099 tests/fixtures/fake-openai-server.php`. `ELEVENLABS_MOCK_URL=http://127.0.0.1:8098/v1` with the same environments sends speech and the Voices step list to `php -S 127.0.0.1:8098 tests/fixtures/fake-elevenlabs-server.php`.
 
 ## Tests
 
