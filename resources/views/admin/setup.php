@@ -178,7 +178,7 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
             <?php else: ?>
                 <?php if ($o['has_model']): ?><p class="muted-admin">Model <code><?= $e($o['model']) ?></code></p><?php endif; ?>
                 <?php if ($role === 'cloudconvert'): ?><p class="muted-admin">CloudConvert sells 1,000 credits for about £13. Finishing reserves about 3 credits per episode. Enter a price even on the free plan so the budget check can run.</p><?php endif; ?>
-                <?php if ($role === 'image'): ?><p class="muted-admin">Each episode asks for one 1024×1024 medium-quality image.</p><?php endif; ?>
+                <?php if ($role === 'image'): ?><p class="muted-admin">Each episode asks for one 816×816 medium-quality image.</p><?php endif; ?>
                 <p class="<?= $p ? 'ok-text' : 'muted-admin' ?>"><?= $p ? 'About ' . $e($gbp((int) $p['estimate_micros'])) . ' per call' : 'No price set.' ?></p>
                 <form method="post" action="<?= $e($url('/admin/setup')) ?>" class="stack">
                     <?= $hidden('save_price') ?>

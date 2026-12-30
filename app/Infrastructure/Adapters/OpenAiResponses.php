@@ -8,6 +8,11 @@ namespace MorningBrief\Infrastructure\Adapters;
 final class OpenAiResponses
 {
     public const BASE_URL = 'https://api.openai.com/v1';
+    /** 768×768 is 589,824 pixels, below the 655,360 minimum for GPT Image 2.6/2.5 Sunburst and Flare. 816 is the next multiple of 16 whose square meets that floor. */
+    public const IMAGE_SIZE = '816x816';
+    public const IMAGE_SIDE = 816;
+    /** Quality defaults to auto, which can choose any named level. Medium is an explicit modest setting. */
+    public const IMAGE_QUALITY = 'medium';
     private const TIMEOUT = 15;
 
     public function __construct(private readonly ?\Closure $transport = null, private readonly string $baseUrl = self::BASE_URL)
@@ -62,9 +67,16 @@ final class OpenAiResponses
         return $this->send($key, 'GET', '/responses/' . rawurlencode($id), null);
     }
 
-    public static function imageRequest(string $model, string $prompt): array
+    public static function imageRequest(string $model, string $prompt, ?string $size = null, ?string $quality = null): array
     {
-        return ['model' => $model, 'prompt' => $prompt, 'n' => 1, 'size' => '1024x1024', 'quality' => 'medium', 'output_format' => 'jpeg'];
+        return [
+            'model' => $model,
+            'prompt' => $prompt,
+            'n' => 1,
+            'size' => $size ?? self::IMAGE_SIZE,
+            'quality' => $quality ?? self::IMAGE_QUALITY,
+            'output_format' => 'jpeg',
+        ];
     }
 
     /** Image generation is synchronous, so it gets a longer timeout. @return array{status:int,json:array<string,mixed>,sent:bool} */

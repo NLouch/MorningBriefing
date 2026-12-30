@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MorningBrief\Tests\Integration;
 
 use MorningBrief\Application\App;
+use MorningBrief\Domain\Artwork\EpisodeCover;
 use MorningBrief\Domain\Audio\Id3;
 use MorningBrief\Domain\Package\PodcastFeed;
 use MorningBrief\Domain\Security\SsrfGuard;
@@ -318,6 +319,12 @@ final class FinishedEpisodeTest extends TestCase
         $before = $this->spend()['committed'];
         $quote = $this->app->finish->quote($this->fresh());
         $this->assertTrue($quote['allowed'], implode(' ', $quote['reasons']));
+        $this->assertSame(OpenAiResponses::IMAGE_SIZE, $quote['plan']['image_size']);
+        $this->assertSame(OpenAiResponses::IMAGE_QUALITY, $quote['plan']['image_quality']);
+        $finishPage = $this->call('GET', $this->base() . '/finish')->body;
+        $this->assertStringContainsString('816x816', $finishPage);
+        $this->assertStringContainsString('medium quality', $finishPage);
+        $this->assertStringContainsString('should cost less', $finishPage);
         $this->assertSame(419, $this->call('POST', $this->base() . '/finish', ['_csrf' => 'x', 'plan' => $quote['token'], 'confirm' => '1'])->status);
         $this->assertStringContainsString('Tick the box', $this->call('POST', $this->base() . '/finish', ['plan' => $quote['token']])->body);
         $this->assertStringContainsString('The estimate changed', $this->call('POST', $this->base() . '/finish', ['plan' => $quote['token'], 'confirm' => '1', 'art' => 'fallback'])->body);
@@ -330,6 +337,12 @@ final class FinishedEpisodeTest extends TestCase
         $this->assertStringContainsString('measured_I=-24.10', $this->jobs['job2']['payload']['tasks']['master']['arguments']);
         $this->assertTrue($this->jobs['job1']['deleted'] && $this->jobs['job2']['deleted']);
         $this->assertSame('gpt-image-2.6-flare', $this->images[0]['model']);
+        $this->assertSame(OpenAiResponses::IMAGE_SIZE, $this->images[0]['size']);
+        $this->assertSame(OpenAiResponses::IMAGE_QUALITY, $this->images[0]['quality']);
+        $mockArt = EpisodeCover::inspect((string) base64_decode(fake_openai_image()['data'][0]['b64_json'], true));
+        $this->assertSame([816, 816], [$mockArt['width'], $mockArt['height']]);
+        $cover = EpisodeCover::inspect((string) file_get_contents($this->call('GET', $this->base() . '/finish/file/cover')->file));
+        $this->assertSame([3000, 3000], [$cover['width'], $cover['height']]);
         $this->assertSame($before + 3 * 13000 + 50000, $this->spend()['committed']);
         $p = $job['package'];
         $this->assertTrue($p['audio']['mastered']);
@@ -422,6 +435,8 @@ final class FinishedEpisodeTest extends TestCase
         $this->assertSame('ready', $job['state'], json_encode([$job['error_summary'], $job['checks']]));
         $this->assertFalse($job['package']['audio']['mastered']);
         $this->assertTrue($job['package']['artwork']['fallback']);
+        $fallback = EpisodeCover::inspect((string) file_get_contents($this->call('GET', $this->base() . '/finish/file/cover')->file));
+        $this->assertSame([3000, 3000], [$fallback['width'], $fallback['height']]);
         $this->assertSame(0, $this->spend()['reserved']);
         $this->assertStringContainsString('Unmastered audio', $this->call('GET', $this->base())->body);
 

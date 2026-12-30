@@ -32,6 +32,7 @@ $img = array_values(array_filter($plan['calls'], static fn (array $c): bool => $
     <h2><i class="fa-solid fa-image" aria-hidden="true"></i> Cover art</h2>
     <?php if ($plan['art'] === 'generate'): ?>
         <p><strong>Generate with OpenAI</strong> (<?= $e($plan['image_model'] ?: 'no image model set') ?>). An illustration of the lead story, with your logo, title and date added on top.</p>
+        <p>The picture is requested at <?= $e((string) ($plan['image_size'] ?? '')) ?> and <?= $e((string) ($plan['image_quality'] ?? '')) ?> quality. The smaller square should cost less to generate than a 1024×1024 image. Medium keeps the drawing quality modest, because OpenAI's automatic default can already choose a quality level. The estimate still uses the per-image price in provider setup.</p>
         <?php if (isset($q['kept']['art'])): ?><p class="ok-text">The image from the last attempt is kept at no cost.</p><?php endif; ?>
         <p class="muted-admin">If the image cannot be made, a branded fallback cover is used.</p>
         <p><a class="btn btn-sm btn-outline-secondary" href="<?= $e($option($plan['audio'], 'fallback')) ?>">Use the branded fallback cover instead</a></p>
@@ -49,7 +50,7 @@ $img = array_values(array_filter($plan['calls'], static fn (array $c): bool => $
     <?php if ($q['max_micros'] > 0): ?><p>At most <?= $e($up($q['max_micros'])) ?> will be reserved, including headroom.</p><?php endif; ?>
     <ul class="live-feed-list">
         <?php if ($cc !== []): ?><li><strong>CloudConvert mastering</strong><span>2 jobs · about <?= array_sum(array_column($cc, 'units')) ?> credits · <?= $e($about(array_sum(array_column($cc, 'typical_micros')))) ?></span></li><?php endif; ?>
-        <?php if ($img !== []): ?><li><strong>OpenAI cover art</strong><span>1 image · <?= $e($about($img[0]['typical_micros'])) ?></span></li><?php endif; ?>
+        <?php if ($img !== []): ?><li><strong>OpenAI cover art</strong><span>1 image · <?= $e((string) ($plan['image_size'] ?? '')) ?> · <?= $e((string) ($plan['image_quality'] ?? '')) ?> quality · <?= $e($about($img[0]['typical_micros'])) ?></span></li><?php endif; ?>
         <li><strong>Packaging and checks</strong><span>MP3 tags, chapters, transcript, show notes and a feed check. No cost.</span></li>
     </ul>
     <p class="muted-admin">This run has spent <?= $e($about($q['spent_micros'])) ?> so far.</p>
