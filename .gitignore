@@ -15,6 +15,7 @@ vendor/
 node_modules/
 storage/work/*
 !storage/work/.gitkeep
+storage/work/elevenlabs-voices.json
 storage/artifacts/*
 !storage/artifacts/.gitkeep
 storage/manifests/*

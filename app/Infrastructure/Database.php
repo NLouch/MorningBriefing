@@ -38,6 +38,11 @@ final class Database
         $this->pdo = null;
     }
 
+    public function __destruct()
+    {
+        $this->close();
+    }
+
     public function now(): string
     {
         return (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s.u');

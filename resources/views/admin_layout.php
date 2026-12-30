@@ -11,7 +11,7 @@ $group = AdminUi::MENU[$here['section']];
     <link rel="stylesheet" href="<?= $e($url('/assets/lib/datatables/dataTables.bootstrap5.min.css')) ?>">
     <link rel="stylesheet" href="<?= $e($url('/assets/lib/datatables/responsive.bootstrap5.min.css')) ?>">
     <link rel="stylesheet" href="<?= $e($url('/assets/app.css?v=2')) ?>">
-    <link rel="stylesheet" href="<?= $e($url('/assets/admin.css?v=2')) ?>">
+    <link rel="stylesheet" href="<?= $e($url('/assets/admin.css?v=4')) ?>">
 </head>
 <body class="admin">
 <a class="skip" href="#main">Skip to content</a>
@@ -86,6 +86,6 @@ $group = AdminUi::MENU[$here['section']];
 <script src="<?= $e($url('/assets/lib/chartjs/chart.umd.min.js')) ?>" defer></script>
 <?php endif; ?>
 <script src="<?= $e($url('/assets/app.js?v=2')) ?>" defer></script>
-<script src="<?= $e($url('/assets/admin.js?v=2')) ?>" defer></script>
+<script src="<?= $e($url('/assets/admin.js?v=4')) ?>" defer></script>
 </body>
 </html>

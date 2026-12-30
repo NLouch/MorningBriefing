@@ -136,16 +136,64 @@ $next = $keys[array_search($step, $keys, true) + 1] ?? null;
     </form>
 
 <?php elseif ($step === 'voices'): ?>
+    <?php
+    $catalog = $voice_catalog ?? ['ok' => false, 'voices' => [], 'message' => null, 'cached' => false, 'fetched_at' => null, 'fallback' => true];
+    $listed = [];
+    foreach ($catalog['voices'] as $choice) {
+        $listed[$choice['id']] = $choice;
+    }
+    ?>
     <h2>Presenter voices</h2>
-    <p>Enter the ElevenLabs voice ID for each presenter. You can hear a short sample of both voices from a finished live draft.</p>
+    <p>Choose a voice from your ElevenLabs account for each presenter. You can hear a short sample of both voices from a finished live draft. Listing voices does not use credits.</p>
+    <?php if (!empty($catalog['message'])): ?>
+        <p class="alert alert-warning" role="status"><?= $e((string) $catalog['message']) ?></p>
+    <?php elseif (!empty($catalog['ok'])): ?>
+        <p class="muted-admin"><?= count($catalog['voices']) ?> voice<?= count($catalog['voices']) === 1 ? '' : 's' ?> loaded<?= !empty($catalog['cached']) ? ' from a recent list' : '' ?><?= !empty($catalog['fetched_at']) ? ' · ' . $e(substr((string) $catalog['fetched_at'], 0, 16)) . ' UTC' : '' ?>.</p>
+    <?php endif; ?>
+    <?php if (in_array($overview['tts']['credentials']['elevenlabs']['source'] ?? '', ['config', 'stored'], true)): ?>
+        <form method="post" action="<?= $e($url('/admin/setup')) ?>" class="voice-refresh">
+            <?= $hidden('refresh_voices') ?>
+            <button class="btn btn-outline-secondary" type="submit">Refresh voices</button>
+        </form>
+    <?php endif; ?>
     <form method="post" action="<?= $e($url('/admin/setup')) ?>" class="form-layout setup-wide">
         <?= $hidden('save_voices') ?>
         <div class="setup-grid setup-grid-wide">
-        <?php foreach ($voices as $slot => $v): ?>
-            <fieldset class="card setup-card">
+        <?php foreach ($voices as $slot => $v):
+            $savedId = $was('save_voices', 'voice_id_' . $slot, (string) ($v['external_voice_id'] ?? ''));
+            $savedName = $was('save_voices', 'voice_name_' . $slot, (string) ($v['name'] ?? ''));
+            $missing = $savedId !== '' && !empty($catalog['ok']) && !isset($listed[$savedId]);
+            $picked = $listed[$savedId] ?? null;
+            if ($savedName === '' && $picked !== null) {
+                $savedName = $picked['name'];
+            }
+            ?>
+            <fieldset class="card setup-card voice-picker" data-voice-picker>
                 <legend><i class="fa-solid fa-headphones" aria-hidden="true"></i> Presenter <?= $e($slot) ?></legend>
-                <label>Display name <input class="form-control" name="voice_name_<?= $e($slot) ?>" maxlength="80" value="<?= $e($was('save_voices', 'voice_name_' . $slot, (string) ($v['name'] ?? ''))) ?>"><small class="form-text">A friendly name for this voice.</small></label>
-                <label>Voice ID <input class="form-control" name="voice_id_<?= $e($slot) ?>" maxlength="80" value="<?= $e($was('save_voices', 'voice_id_' . $slot, (string) ($v['external_voice_id'] ?? ''))) ?>" autocomplete="off"><small class="form-text">Copy it from your ElevenLabs voice library.</small></label>
+                <?php if (!empty($catalog['ok'])): ?>
+                    <label>Voice
+                        <select class="form-select" name="voice_id_<?= $e($slot) ?>" data-voice-select>
+                            <option value="">Choose a voice</option>
+                            <?php if ($missing): ?>
+                                <option value="<?= $e($savedId) ?>" selected data-voice-name="<?= $e($savedName) ?>">Saved voice, not in this account (<?= $e($savedId) ?>)</option>
+                            <?php endif; ?>
+                            <?php foreach ($catalog['voices'] as $choice): ?>
+                                <option value="<?= $e($choice['id']) ?>" data-voice-name="<?= $e($choice['name']) ?>" data-voice-detail="<?= $e($choice['detail']) ?>" <?= !$missing && $savedId === $choice['id'] ? 'selected' : '' ?>><?= $e($choice['name']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    <small class="form-text">Names, categories and labels come from your ElevenLabs account.</small></label>
+                    <p class="voice-meta muted-admin" data-voice-meta><?= $e($missing ? 'This saved voice is no longer in the ElevenLabs account.' : (string) ($picked['detail'] ?? '')) ?></p>
+                    <?php if ($missing): ?>
+                        <p class="alert alert-warning" role="status">The saved voice is no longer in this ElevenLabs account. Saved ID: <code><?= $e($savedId) ?></code></p>
+                    <?php elseif ($savedId !== ''): ?>
+                        <p class="muted-admin">Saved ID: <code><?= $e($savedId) ?></code></p>
+                    <?php endif; ?>
+                    <label>Or paste a voice ID <input class="form-control" name="voice_id_manual_<?= $e($slot) ?>" maxlength="80" value="<?= $e($was('save_voices', 'voice_id_manual_' . $slot, '')) ?>" autocomplete="off"><small class="form-text">Use this if the voice is missing from the list. A pasted ID is saved instead of the picker choice.</small></label>
+                <?php else: ?>
+                    <label>Voice ID <input class="form-control" name="voice_id_<?= $e($slot) ?>" maxlength="80" value="<?= $e($savedId) ?>" autocomplete="off"><small class="form-text">Paste the ID from your ElevenLabs voice library. Listing needs a saved key with Voices read.</small></label>
+                    <?php if ($savedId !== ''): ?><p class="muted-admin">Saved ID: <code><?= $e($savedId) ?></code></p><?php endif; ?>
+                <?php endif; ?>
+                <label>Display name <input class="form-control" name="voice_name_<?= $e($slot) ?>" maxlength="80" value="<?= $e($savedName) ?>" data-voice-display><small class="form-text">A friendly name for this voice. It starts from the chosen voice name and you can edit it.</small></label>
                 <label>Accent <input class="form-control" name="accent_<?= $e($slot) ?>" maxlength="40" value="<?= $e((string) ($v['accent'] ?? 'British')) ?>"><small class="form-text">A note for your own reference.</small></label>
                 <label class="check"><input class="form-check-input" type="checkbox" name="authorised_<?= $e($slot) ?>" value="1" <?= !empty($v['authorised']) ? 'checked' : '' ?>> <span>I am authorised to use this voice</span></label>
                 <?php if ($v !== null): ?><p class="muted-admin">Check status: <?= AdminUi::badge((string) $v['validation_status']) ?></p><?php endif; ?>

@@ -18,7 +18,7 @@ Live adapters exist for RSS/Atom, Brave Search, OpenAI research/script/image, El
 
 ## Provider setup and budget gate
 
-`SetupService` holds provider models, SMTP and CloudConvert options, presenter voices, prices and limits. `CredentialStore` encrypts credentials saved in the newsroom using AES-256-GCM and a separate server key from configuration when usable or from the private `config/credentials.key` file. `PaidCallGate` is the one check a paid call must pass. The only paid work is an owner-confirmed live draft, which reserves through `reserveLiveDraft()`, and owner-confirmed live audio, which reserves through `reserveLiveAudio()`. `settle()` and `release()` close the reservation.
+`SetupService` holds provider models, SMTP and CloudConvert options, presenter voices, prices and limits. `ElevenLabsVoiceCatalog` lists the account voices through `ProviderHttp` for the setup picker and caches that free read briefly. `CredentialStore` encrypts credentials saved in the newsroom using AES-256-GCM and a separate server key from configuration when usable or from the private `config/credentials.key` file. `PaidCallGate` is the one check a paid call must pass. The only paid work is an owner-confirmed live draft, which reserves through `reserveLiveDraft()`, and owner-confirmed live audio, which reserves through `reserveLiveAudio()`. `settle()` and `release()` close the reservation.
 
 ## Audio
 
