@@ -21,12 +21,20 @@
 <?php if (!empty($worker_notice)): ?>
     <p class="notice-admin"><?= $e($worker_notice) ?></p>
 <?php endif; ?>
-<p class="muted-admin">Run worker now does the same one-off pass as the future cron job: it checks the schedule, then processes queued stages for a short time. Use it until cron is installed. Paid stages stay blocked.</p>
+<p class="muted-admin">Run worker now processes queued stages of manual runs for a short time. Scheduled runs are produced by the cron job.</p>
 <section class="metrics">
-    <article><p>Ready target</p><strong>07:00</strong></article>
+    <article><p>Ready target</p><strong><?= $e($next_run !== null ? \MorningBrief\Application\ScheduleService::local($next_run['ready'], 'H:i') : (string) ($schedule['target_local'] ?? '07:00')) ?></strong></article>
     <article><p>Published episodes</p><strong><?= (int) $published_count ?></strong></article>
     <article><p>Month spend</p><strong><?= $e(\MorningBrief\Domain\Budget\Money::gbpFromMicros((int) $spend_micros)) ?></strong></article>
     <article><p>Current stage</p><strong><?= $e($run['current_stage'] ?? 'Idle') ?></strong></article>
+</section>
+<section class="panel" id="automation">
+    <h2>Automatic runs</h2>
+    <p><?= $automation['enabled'] === true ? ($paused ? 'On, with new runs paused.' : 'On.') : 'Off.' ?>
+        <?php if ($next_run !== null): ?>Next: <?= $e($next_run['schedule']['name']) ?>, <?= $e(\MorningBrief\Application\ScheduleService::local($next_run['start'])) ?> UK time.<?php endif; ?></p>
+    <?php if ($active_run !== null): ?><p>In progress: <a href="<?= $e($url('/admin/runs/' . $active_run['run_public_id'])) ?>"><?= $e($active_run['name']) ?></a> · <?= $e(\MorningBrief\Application\AutomationService::STAGES[$active_run['stage']] ?? $active_run['stage']) ?></p><?php endif; ?>
+    <p class="<?= $heartbeat['ok'] ? 'ok-text' : 'muted-admin' ?>"><?= $e($heartbeat['detail']) ?></p>
+    <p><a href="<?= $e($url('/admin/schedule')) ?>">Manage the schedule</a></p>
 </section>
 <section class="panel">
     <h2>Generation timeline</h2>
@@ -34,7 +42,7 @@
         <p>No run yet. Generate an episode to enqueue a durable run. Paid stages stay blocked until setup.</p>
     <?php else: ?>
         <p>Run <?= $e($run['public_id']) ?> is <?= $e($run['state']) ?>.</p>
-        <?php if (\MorningBrief\Domain\Pipeline\FeedMode::isLiveFeeds($run)): ?><p class="muted-admin">Live-feed run: real news, stopping after selection.</p><?php endif; ?>
+        <?php if (\MorningBrief\Domain\Pipeline\FeedMode::isLiveFeeds($run)): ?><p class="muted-admin"><?= ($run['mode'] ?? '') === 'automatic' ? 'Scheduled automatic run using real news.' : 'Live-feed run: real news, stopping after selection.' ?></p><?php endif; ?>
         <p><a href="<?= $e($url('/admin/runs/' . $run['public_id'])) ?>">Open run inspector</a></p>
         <?php if (!empty($run['error_summary'])): ?><p class="error"><?= $e($run['error_summary']) ?></p><?php endif; ?>
     <?php endif; ?>

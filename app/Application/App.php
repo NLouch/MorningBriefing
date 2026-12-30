@@ -50,11 +50,15 @@ final class App
     public EpisodeService $episodes;
     public WeatherService $weather;
     public BrandingService $branding;
+    public ScheduleService $schedules;
+    public NotificationService $notifications;
+    public AutomationService $automation;
+    private ScheduleController $scheduleController;
     private SetupController $setupController;
     private SettingsController $settingsController;
 
     /** @param array<string, mixed> $config */
-    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null, ?\MorningBrief\Infrastructure\Adapters\OpenAiResponses $openai = null, ?\MorningBrief\Infrastructure\Adapters\ElevenLabsSpeech $speech = null, ?\MorningBrief\Infrastructure\Adapters\CloudConvertMastering $cloud = null, ?\MorningBrief\Infrastructure\Adapters\MetOfficeForecast $forecast = null)
+    public function __construct(public readonly array $config, ?\MorningBrief\Infrastructure\Http\SafeHttpClient $http = null, ?Clock $clock = null, ?\Closure $probeFactory = null, ?\MorningBrief\Infrastructure\Adapters\OpenAiResponses $openai = null, ?\MorningBrief\Infrastructure\Adapters\ElevenLabsSpeech $speech = null, ?\MorningBrief\Infrastructure\Adapters\CloudConvertMastering $cloud = null, ?\MorningBrief\Infrastructure\Adapters\MetOfficeForecast $forecast = null, ?\MorningBrief\Infrastructure\Adapters\SmtpMailer $mailer = null)
     {
         date_default_timezone_set('UTC');
         $this->clock = $clock ?? new Clock();
@@ -105,6 +109,11 @@ final class App
         $this->episodes = new EpisodeService($this->db, $this->finish, $this->publish, $this->audit);
         $this->feed = new FeedService($this->db, (string) $config['url'], $this->settings, $this->episodes);
         $this->settingsController = new SettingsController($this->db, $this->settings, $this->setup, $this->branding, $this->weather, $this->audit, $this->view, (string) ($config['base_path'] ?? ''), $defaults, ($config['env'] ?? '') === 'test');
+        $this->schedules = new ScheduleService($this->db, $this->settings, $this->clock);
+        $this->schedules->migrate();
+        $this->notifications = new NotificationService($this->db, $this->settings, $this->setup, $mailer ?? \MorningBrief\Infrastructure\Adapters\SmtpMailer::fromConfig($config), $this->clock, $this->logger, (string) $config['url']);
+        $this->automation = new AutomationService($this->db, $this->settings, $this->setup, $this->schedules, $this->gate, $this->worker, $this->ingest, $this->liveDraft, $this->liveAudio, $this->finish, $this->episodes, $this->notifications, $this->audit, $this->clock, $this->logger, (string) $config['key']);
+        $this->scheduleController = new ScheduleController($this->schedules, $this->automation, $this->notifications, $this->setup, $this->settings, $this->audit, $this->view, (string) ($config['base_path'] ?? ''), (string) $config['root']);
         $this->setupController = new SetupController($this->setup, $this->gate, $probe, $this->audit, $this->view, (string) ($config['base_path'] ?? ''));
     }
 
@@ -283,6 +292,7 @@ final class App
             unset($card);
             return Response::html($this->view->render('admin/run', $data + [
                 'run' => $run,
+                'automatic' => ScheduleService::automaticFor($this->db, (int) $run['id']),
                 'live_feeds' => FeedMode::isLiveFeeds($run),
                 'feed_results' => FeedMode::isLiveFeeds($run) ? $this->ingest->feedResultsForRun((int) $run['id']) : [],
                 'stages' => $stages->fetchAll(),
@@ -389,20 +399,8 @@ final class App
             }
             return Response::html($this->view->render('admin/exclusions', $data + ['rules' => $this->settings->exclusions()], 'admin_layout'));
         }
-        if ($path === '/admin/schedule') {
-            $error = null;
-            if ($request->method === 'POST') {
-                $error = $this->saveSchedule($request, $user);
-                if ($error === null) {
-                    return Response::redirect($this->url('/admin/schedule'));
-                }
-            }
-            $programmeSchedule = $this->settings->get('schedule') ?? [];
-            return Response::html($this->view->render('admin/schedule', $data + [
-                'schedule' => $this->settings->schedule(),
-                'paused' => !empty($programmeSchedule['paused']),
-                'error' => $error,
-            ], 'admin_layout'));
+        if (in_array($path, ScheduleController::PAGES, true)) {
+            return $this->scheduleController->handle($request, $user, $data);
         }
         if (in_array($path, SettingsController::PAGES, true)) {
             return $this->settingsController->handle($request, $user, $data);
@@ -451,7 +449,7 @@ final class App
             return new Response(200, $this->view->render('admin/feed', $data + ['token' => $this->feed->activeTokenMeta(), 'issued' => $issued, 'error' => $error, 'test' => $test, 'notice' => $notice], 'admin_layout'), ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'no-store']);
         }
         if ($path === '/admin/health' && $method === 'GET') {
-            return Response::html($this->view->render('admin/health', $data + ['health' => $this->health->check(), 'overview' => $this->setup->overview(), 'store_problem' => $this->setup->store()->problem()], 'admin_layout'));
+            return Response::html($this->view->render('admin/health', $data + ['health' => $this->healthWithCron(), 'overview' => $this->setup->overview(), 'store_problem' => $this->setup->store()->problem()], 'admin_layout'));
         }
         if ($path === '/admin/backups') {
             $created = null;
@@ -468,9 +466,6 @@ final class App
         if ($path === '/admin/audit' && $method === 'GET') {
             $events = $this->db->pdo()->query('SELECT * FROM audit_events ORDER BY id DESC LIMIT 100')->fetchAll();
             return Response::html($this->view->render('admin/audit', $data + ['events' => $events], 'admin_layout'));
-        }
-        if ($path === '/admin/notifications' && $method === 'GET') {
-            return Response::html($this->view->render('admin/notifications', $data, 'admin_layout'));
         }
         if ($path === '/admin/feedback' && $method === 'GET') {
             $rows = $this->db->pdo()->query('SELECT * FROM feedback ORDER BY id DESC LIMIT 100')->fetchAll();
@@ -637,7 +632,7 @@ final class App
         if (function_exists('set_time_limit')) {
             set_time_limit(30);
         }
-        $created = $this->scheduler->tick();
+        $created = $this->automation->enabled() ? [] : $this->scheduler->tick();
         $processed = $this->worker->run(20);
         $this->audit->record((int) $user['id'], 'worker.run', 'worker', 'dashboard', [
             'created' => count($created),
@@ -735,6 +730,7 @@ final class App
         $seconds = $run ? $this->selection->estimatedIncludedSeconds((int) $run['id']) : 0;
         return Response::html($this->view->render('admin/editor', $data + [
             'run' => $run,
+            'automatic' => $run ? ScheduleService::automaticFor($this->db, (int) $run['id']) : null,
             'cards' => $cards,
             'estimated_seconds' => $seconds,
             'error' => $error,
@@ -1046,35 +1042,6 @@ final class App
     }
 
     /** @param array<string, mixed> $user */
-    private function saveSchedule(Request $request, array $user): ?string
-    {
-        $start = (string) ($request->post['start_local'] ?? '');
-        $cutoff = (string) ($request->post['cutoff_local'] ?? '');
-        $target = (string) ($request->post['target_local'] ?? '');
-        $late = (string) ($request->post['late_policy'] ?? 'publish_late_labelled');
-        foreach ([$start, $cutoff, $target] as $clock) {
-            if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $clock)) {
-                return 'Use 24-hour times such as 04:30.';
-            }
-        }
-        if ($start > $target) {
-            return 'Start must be at or before the ready-by time.';
-        }
-        if (!in_array($late, ['publish_late_labelled', 'hold'], true)) {
-            $late = 'publish_late_labelled';
-        }
-        $this->settings->updateSchedule([
-            'start_local' => $start,
-            'cutoff_local' => $cutoff,
-            'target_local' => $target,
-            'late_policy' => $late,
-            'paused' => !empty($request->post['paused']),
-        ], (int) $user['id']);
-        $this->audit->record((int) $user['id'], 'schedule.update', 'schedule', null, ['start' => $start, 'cutoff' => $cutoff, 'target' => $target]);
-        return null;
-    }
-
-    /** @param array<string, mixed> $user */
     private function saveExclusion(Request $request, array $user): Response
     {
         $pattern = mb_substr(trim((string) ($request->post['pattern'] ?? '')), 0, 255);
@@ -1145,7 +1112,21 @@ final class App
             'spend_micros' => $spend,
             'schedule' => $schedule,
             'adapters' => $this->adapters->status(),
+            'automation' => $this->automation->config(),
+            'heartbeat' => $this->automation->heartbeat(),
+            'next_run' => array_values(array_filter($this->schedules->upcoming(4), static fn (array $o): bool => !$o['blackout']))[0] ?? null,
+            'active_run' => array_values(array_filter($this->automation->recent(3), static fn (array $a): bool => $a['state'] === 'active'))[0] ?? null,
+            'paused' => $this->schedules->paused(),
         ];
+    }
+
+    private function healthWithCron(): array
+    {
+        $health = $this->health->check();
+        $health['checks']['cron'] = $this->automation->heartbeat();
+        $c = $this->automation->config();
+        $health['checks']['auto_publish'] = ['ok' => true, 'detail' => !$this->automation->enabled() ? 'disabled' : ($c['publish'] === 'auto' ? 'automatic runs publish when checks pass' : 'automatic runs are held for review')];
+        return $health;
     }
 
     /** @param array<string, mixed> $query @return list<array<string, mixed>> */

@@ -22,7 +22,7 @@ if ($d !== null || !empty($ld['eligible'])): ?>
                 <progress max="<?= (int) $pr['total'] ?>" value="<?= (int) $pr['done'] ?>" aria-label="Live draft progress"></progress>
                 <button type="submit" class="text-btn">Check progress</button>
             </form>
-            <p class="muted-admin">Keep this page open. Each request runs on OpenAI's side and progress updates automatically.</p>
+            <p class="muted-admin"><?= ($automatic['state'] ?? '') === 'active' ? 'The cron job is carrying this run forward. You can close this page.' : 'Keep this page open. Each request runs on OpenAI\'s side and progress updates automatically.' ?></p>
         <?php elseif ($d['state'] === 'failed'): ?>
             <p class="error" role="alert"><?= $e((string) $d['error_summary']) ?></p>
             <?php if ($ld['eligible']): ?><p><a class="button" href="<?= $e($ldUrl) ?>">Review cost to try again</a></p><?php endif; ?>

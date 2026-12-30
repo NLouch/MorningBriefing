@@ -55,7 +55,7 @@ final class ProviderProbe
             return match ($role) {
                 'research', 'script', 'image' => $this->openAi($role, $key),
                 'tts' => $this->elevenLabs($key),
-                'cloudconvert' => $this->status($this->get($this->cloudConvertBase() . '/users/me', ['Authorization' => 'Bearer ' . $key])),
+                'cloudconvert' => $this->cloudConvert($key),
                 'weather' => $this->weather($key),
                 'smtp' => $this->smtp($key),
             };
@@ -144,6 +144,16 @@ final class ProviderProbe
             return ['ok' => false, 'message' => 'Save a weather location first.'];
         }
         $status = $this->get(\MorningBrief\Infrastructure\Adapters\MetOfficeForecast::BASE_URL . \MorningBrief\Infrastructure\Adapters\MetOfficeForecast::path($location['latitude'], $location['longitude']), ['apikey' => $key, 'Accept' => 'application/json']);
+        return $this->status($status);
+    }
+
+    private function cloudConvert(#[\SensitiveParameter] string $key): array
+    {
+        [$status, $body] = $this->request($this->cloudConvertBase() . '/users/me', ['Authorization' => 'Bearer ' . $key, 'Accept' => 'application/json'], true);
+        $json = json_decode($body, true);
+        if ($status >= 400 && is_array($json) && (isset($json['code']) || isset($json['message']))) {
+            return ['ok' => false, 'message' => \MorningBrief\Infrastructure\Adapters\CloudConvertMastering::errorMessage($status, $json, $key)];
+        }
         return $this->status($status);
     }
 

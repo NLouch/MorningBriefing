@@ -1,5 +1,5 @@
 <h1>Story memory</h1>
-<p>Last reported stays empty until a successful publication. Seeing a story in a run does not mark it as covered.</p>
+<p>Last reported stays empty until a successful publication. Seeing a story in a run does not mark it as covered. New candidates are compared with stories published in the last 14 days. Unchanged stories are skipped and real developments are covered as updates.</p>
 <?php if ($stories === []): ?>
     <p class="empty">No stories stored yet.</p>
 <?php else: ?>

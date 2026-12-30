@@ -15,7 +15,7 @@ $progress = static function (string $kind, array $a) use ($e, $laUrl, $csrf): vo
         <progress max="<?= max(1, (int) $a['progress']['total']) ?>" value="<?= (int) $a['progress']['done'] ?>" aria-label="Audio progress"></progress>
         <button type="submit" class="text-btn">Continue</button>
     </form>
-    <p class="muted-admin">Keep this page open. Finished clips are kept, so you can come back and continue.</p>
+    <p class="muted-admin"><?= ($automatic['state'] ?? '') === 'active' ? 'The cron job is carrying this run forward. You can close this page.' : 'Keep this page open. Finished clips are kept, so you can come back and continue.' ?></p>
 <?php };
 $busy = ($mix['job']['state'] ?? '') === 'active' || ($sample['job']['state'] ?? '') === 'active';
 ?>

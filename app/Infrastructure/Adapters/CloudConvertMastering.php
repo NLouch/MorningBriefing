@@ -104,22 +104,75 @@ final class CloudConvertMastering
     {
         $r = $this->http->call($method, $url, ['Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json', 'Accept' => 'application/json'], $body, 20, 8_000_000);
         $json = json_decode($r['body'], true);
-        return ['status' => $r['status'], 'job' => is_array($json['data'] ?? null) ? $json['data'] : [], 'sent' => $r['sent'], 'message' => self::errorMessage($r['status'])];
+        return ['status' => $r['status'], 'job' => is_array($json['data'] ?? null) ? $json['data'] : [], 'sent' => $r['sent'], 'message' => self::errorMessage($r['status'], is_array($json) ? $json : [], $key)];
     }
 
-    public static function errorMessage(int $status): string
+    /** CloudConvert's own error code and message when it sent them, cleaned of anything secret. */
+    public static function errorMessage(int $status, array $json = [], #[\SensitiveParameter] string $key = ''): string
     {
+        if ($status >= 400) {
+            $detail = self::detail($json, $key);
+            if ($detail !== '') {
+                return 'CloudConvert answered HTTP ' . $status . ' (' . $detail . ').';
+            }
+        }
         return match (true) {
             $status === 0 => 'CloudConvert could not be reached from this server.',
             $status === 401 => 'CloudConvert rejected the saved API key.',
             $status === 402 => 'CloudConvert needs more credits.',
-            $status === 403 => 'The CloudConvert API key is missing the task.read or task.write permission.',
+            $status === 403 => 'CloudConvert refused this request (HTTP 403) without giving a reason.',
             $status === 404 => 'CloudConvert could not find that job.',
             $status === 422 => 'CloudConvert refused the mastering job.',
             $status === 429 => 'CloudConvert is rate limiting this account.',
             $status >= 400 => 'CloudConvert answered with HTTP ' . $status . '.',
             default => '',
         };
+    }
+
+    /** The code and message of a failed task inside a job. */
+    public static function jobError(array $job, #[\SensitiveParameter] string $key = ''): string
+    {
+        foreach ($job['tasks'] ?? [] as $task) {
+            if (is_array($task) && ($task['status'] ?? '') === 'error' && ($d = self::detail($task, $key)) !== '') {
+                return $d;
+            }
+        }
+        return '';
+    }
+
+    private static function detail(array $e, #[\SensitiveParameter] string $key): string
+    {
+        $code = is_string($e['code'] ?? null) && preg_match('/^[A-Z][A-Z0-9_]{1,47}$/', $e['code']) === 1 ? $e['code'] : '';
+        if ($code !== '' && $key !== '' && stripos($key, $code) !== false) {
+            $code = '';
+        }
+        $message = is_string($e['message'] ?? null) ? $e['message'] : '';
+        if (is_array($e['errors'] ?? null)) {
+            foreach ($e['errors'] as $field => $list) {
+                $first = is_array($list) ? reset($list) : $list;
+                if (is_string($first)) {
+                    $message .= ' ' . (is_string($field) ? $field . ': ' : '') . $first;
+                    break;
+                }
+            }
+        }
+        $message = self::sanitise($message, $key);
+        return trim($code . ($code !== '' && $message !== '' ? ': ' : '') . $message);
+    }
+
+    public static function sanitise(string $text, #[\SensitiveParameter] string $key = ''): string
+    {
+        if ($key !== '') {
+            $text = str_ireplace($key, '[removed]', $text);
+        }
+        $text = mb_scrub($text, 'UTF-8');
+        $text = strip_tags($text);
+        $text = (string) preg_replace('~https?://\S+~i', '[link]', $text);
+        $text = (string) preg_replace('/\b(?:bearer|token|api[_-]?key|key|secret|password|signature)\s*[:=]?\s*[A-Za-z0-9._~+\/=-]{12,}/i', '[removed]', $text);
+        $text = (string) preg_replace('~[\w.+-]+@[\w-]+\.[\w.]+~u', '[removed]', $text);
+        $text = (string) preg_replace('~[A-Za-z0-9_\-+/=.]{28,}~', '[removed]', $text);
+        $text = trim((string) preg_replace('/[\x00-\x1f\x7f\s]+/', ' ', $text), " .");
+        return mb_strlen($text) > 140 ? rtrim(mb_substr($text, 0, 139)) . '…' : $text;
     }
 
     public static function task(array $job, string $name): ?array

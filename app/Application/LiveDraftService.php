@@ -149,11 +149,19 @@ final class LiveDraftService
         $format = (array) $this->settings->get('format');
         $programme = (array) $this->settings->get('programme');
         $minutes = max(1, min(60, (int) ($format['target_minutes'] ?? 15)));
+        $auto = ScheduleService::automaticFor($this->db, (int) $run['id']);
+        if ($auto !== null && $auto['episode_minutes'] !== null) {
+            $override = (int) $auto['episode_minutes'];
+            $ratio = $override / $minutes;
+            $format['min_minutes'] = max(1, (int) round((int) ($format['min_minutes'] ?? 10) * $ratio));
+            $format['max_minutes'] = max($override + 1, (int) ceil((int) ($format['max_minutes'] ?? 20) * $ratio));
+            $minutes = $override;
+        }
         $wpm = max(80, min(220, (int) ($format['words_per_minute'] ?? 150)));
         $rules = $this->settings->exclusions();
         $exclusions = new Exclusions();
         $stmt = $this->db->pdo()->prepare(
-            'SELECT st.id, st.public_id, st.canonical_title, st.summary, sel.classification FROM selections sel
+            'SELECT st.id, st.public_id, st.canonical_title, st.summary, sel.classification, sel.reason_json FROM selections sel
              JOIN stories st ON st.id = sel.story_id WHERE sel.run_id = ? AND sel.included = 1 ORDER BY sel.`rank`, sel.id'
         );
         $stmt->execute([(int) $run['id']]);
@@ -172,7 +180,12 @@ final class LiveDraftService
             }
             $articles->execute([(int) $row['id']]);
             $sources = [];
-            foreach ($articles->fetchAll() as $a) {
+            $memory = (json_decode((string) $row['reason_json'], true) ?: [])['memory'] ?? null;
+            $rows = $articles->fetchAll();
+            if (is_array($memory) && ($memory['fresh'] ?? []) !== []) {
+                usort($rows, static fn (array $x, array $y): int => in_array((int) $y['id'], $memory['fresh'], true) <=> in_array((int) $x['id'], $memory['fresh'], true));
+            }
+            foreach ($rows as $a) {
                 $meta = json_decode((string) $a['metadata_json'], true) ?: [];
                 if (!empty($meta['fixture']) || preg_match('#^https?://#i', (string) ($a['original_url'] ?: $a['canonical_url'])) !== 1 || FeedMode::isFixtureHost((string) $a['host']) || $exclusions->evaluate($a['title'] . ' ' . $a['allowed_excerpt'], $rules)['blocked']) {
                     continue;
@@ -209,7 +222,12 @@ final class LiveDraftService
                 $skipped++;
                 continue;
             }
-            $stories[] = ['id' => (int) $row['id'], 'key' => 's' . (count($stories) + 1), 'public_id' => (string) $row['public_id'], 'title' => (string) $row['canonical_title'], 'classification' => (string) $row['classification'], 'sources' => $sources];
+            $story = ['id' => (int) $row['id'], 'key' => 's' . (count($stories) + 1), 'public_id' => (string) $row['public_id'], 'title' => (string) $row['canonical_title'], 'classification' => (string) $row['classification'], 'sources' => $sources];
+            if (is_array($memory) && $row['classification'] === 'update') {
+                $story['title'] = $sources[0]['title'];
+                $story['recap'] = ['when' => (string) $memory['when'], 'headline' => (string) $memory['title'], 'summary' => (string) $memory['summary'], 'claims' => array_slice((array) $memory['claims'], 0, 2)];
+            }
+            $stories[] = $story;
         }
         $date = \DateTimeImmutable::createFromFormat('!Y-m-d', (string) ($run['local_date'] ?? '')) ?: $this->clock->nowIn('Europe/London');
         $weather = $this->weather?->active();
@@ -312,7 +330,7 @@ final class LiveDraftService
     {
         $runId = (int) $run['id'];
         $draft = $this->forRun($runId);
-        if ($draft === null || $draft['state'] !== 'active' || !FeedMode::isLiveFeeds($run)) {
+        if ($draft === null || $draft['state'] !== 'active' || !FeedMode::isLiveFeeds($run) || $run['state'] === RunState::CANCELLED) {
             return $this->progress($runId);
         }
         $pdo = $this->db->pdo();

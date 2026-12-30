@@ -13,6 +13,7 @@ document.querySelectorAll("[data-toggle]").forEach((button) => {
 });
 
 document.querySelectorAll("form[data-once]").forEach((form) => {
+  const original = form.querySelector("button")?.textContent ?? "Confirm and start";
   form.addEventListener("submit", (event) => {
     if (form.dataset.sent) {
       event.preventDefault();
@@ -22,7 +23,7 @@ document.querySelectorAll("form[data-once]").forEach((form) => {
     const button = form.querySelector("button");
     if (button) {
       button.disabled = true;
-      button.textContent = "Starting…";
+      button.textContent = form.dataset.once || "Starting…";
     }
   });
   window.addEventListener("pageshow", () => {
@@ -30,7 +31,7 @@ document.querySelectorAll("form[data-once]").forEach((form) => {
     const button = form.querySelector("button");
     if (button) {
       button.disabled = false;
-      button.textContent = "Confirm and start";
+      button.textContent = original;
     }
   });
 });
@@ -292,4 +293,13 @@ document.querySelectorAll("[data-feedback]").forEach((box) => {
       status.textContent = "Feedback could not be saved. Try again.";
     }
   }));
+});
+
+document.querySelectorAll("form.schedule-form").forEach((form) => {
+  const repeat = form.querySelector("[data-repeat]");
+  const sync = () => form.querySelectorAll("[data-when]").forEach((el) => {
+    el.hidden = el.dataset.when !== repeat.value;
+  });
+  repeat.addEventListener("change", sync);
+  sync();
 });

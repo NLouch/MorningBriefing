@@ -53,7 +53,7 @@ final class LiveDraftContent
                     'published' => $s['published'],
                     'text' => $s['text'],
                 ], $story['sources']),
-            ];
+            ] + (isset($story['recap']) ? ['previously_covered' => $story['recap']['summary']] : []);
         }
         return self::block(['stories' => $data]);
     }
@@ -86,6 +86,9 @@ final class LiveDraftContent
         if (in_array('weather', array_column($stories, 'key'), true)) {
             $intro .= "The weather chapter is a short local forecast. Credit the Met Office and keep it brief.\n";
         }
+        if (array_filter($stories, static fn (array $s): bool => isset($s['update'])) !== []) {
+            $intro .= "Some stories are updates to stories covered in an earlier episode. Open each update with one short sentence recapping what was covered before, using its recap claims, then spend the rest of the chapter on what has changed since.\n";
+        }
         $intro .= "\n";
         return $intro . self::block(['stories' => array_map(static fn (array $s): array => [
             'chapter_id' => $s['key'],
@@ -97,8 +100,8 @@ final class LiveDraftContent
                 'type' => $c['classification'],
                 'caveat' => $c['qualification'],
                 'reported_by' => array_map(self::speakable(...), $c['publishers']),
-            ], $s['claims']),
-        ], $stories)]);
+            ] + (empty($c['recap']) ? [] : ['recap' => true]), $s['claims']),
+        ] + (isset($s['update']) ? ['update_since' => $s['update']['when']] : []), $stories)]);
     }
 
     /** A per-story word target that grows with the evidence available and stays within the programme. */
@@ -288,11 +291,33 @@ final class LiveDraftContent
                 'prompt_version' => self::RESEARCH_PROMPT,
                 'live' => true,
             ];
+            if (isset($story['recap'])) {
+                $packet = self::withRecap($packet, $story['recap'], $rules);
+            }
             if (ResearchPacket::errors($packet, array_column($story['sources'], 'url')) === []) {
                 $packets[$key] = $packet;
             }
         }
         return ['packets' => array_values($packets), 'rejected' => $rejected];
+    }
+
+    /** Carries a short recap of earlier coverage into an update, as citable claims. */
+    private static function withRecap(array $packet, array $recap, array $rules): array
+    {
+        $lines = array_values(array_filter([$recap['summary'], ...array_slice($recap['claims'], 0, 1)], static fn ($t): bool => is_string($t) && self::clean(self::text($t, 400), $rules)));
+        if ($lines === []) {
+            return $packet;
+        }
+        $first = $packet['claims'][0];
+        $added = [];
+        foreach (array_values(array_unique($lines)) as $i => $line) {
+            $added[] = ['claim_id' => $packet['key'] . '-r' . ($i + 1), 'assertion' => self::text($line, 400), 'classification' => 'verified_fact', 'status' => 'supported',
+                'source_ids' => $first['source_ids'], 'conflicting_source_ids' => [], 'corroboration' => 'Covered in an earlier episode',
+                'qualification' => 'Previously covered on ' . $recap['when'] . '.', 'as_of' => $first['as_of'], 'publishers' => $first['publishers'], 'recap' => true];
+        }
+        $packet['claims'] = [...$added, ...$packet['claims']];
+        $packet['update'] = ['when' => (string) $recap['when'], 'headline' => (string) $recap['headline']];
+        return $packet;
     }
 
     private static function sourceText(array $sources): string

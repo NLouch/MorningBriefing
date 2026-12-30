@@ -52,8 +52,24 @@ final class WorkerService
         return $processed;
     }
 
+    /** Runs the queued stages of one run only. */
+    public function runFor(int $runId, int $maxSeconds = 30): int
+    {
+        $deadline = time() + max(1, $maxSeconds);
+        $processed = 0;
+        while ($processed === 0 || time() < $deadline) {
+            $unit = $this->claim(true, $runId);
+            if ($unit === null) {
+                break;
+            }
+            $this->execute($unit);
+            $processed++;
+        }
+        return $processed;
+    }
+
     /** @return array<string, mixed>|null */
-    private function claim(bool $allowLiveIngest = true): ?array
+    private function claim(bool $allowLiveIngest = true, ?int $runId = null): ?array
     {
         $pdo = $this->db->pdo();
         $pdo->beginTransaction();
@@ -66,7 +82,9 @@ final class WorkerService
                  WHERE s.state IN ('pending', 'retry_wait')
                    AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= UTC_TIMESTAMP(6))
                    AND r.state IN ('queued', 'running', 'waiting_retry')"
-                   . ($allowLiveIngest ? '' : " AND NOT (r.feed_mode = 'live_feeds' AND s.stage_key = 'ingest')") . "
+                   . ($allowLiveIngest ? '' : " AND NOT (r.feed_mode = 'live_feeds' AND s.stage_key = 'ingest')")
+                   . ($runId === null ? '' : ' AND r.id = ' . $runId)
+                   . " AND NOT EXISTS (SELECT 1 FROM automatic_runs a WHERE a.run_id = r.id AND a.cutoff_at > '" . $this->clock->nowUtc()->format('Y-m-d H:i:s.u') . "')" . "
                  ORDER BY s.id ASC
                  LIMIT 1
                  FOR UPDATE"
@@ -152,7 +170,7 @@ final class WorkerService
             return;
         }
         if ($stage === 'select') {
-            $this->db->pdo()->prepare('UPDATE runs SET state = ?, current_stage = ?, completed_at = ?, error_code = NULL, error_summary = NULL WHERE id = ?')
+            $this->db->pdo()->prepare("UPDATE runs SET state = ?, current_stage = ?, completed_at = ?, error_code = NULL, error_summary = NULL WHERE id = ? AND state <> 'cancelled'")
                 ->execute([RunState::AWAITING_APPROVAL, 'select', $this->db->now(), $unit['run_id']]);
             return;
         }
@@ -347,7 +365,7 @@ final class WorkerService
 
     private function failRun(int $runId, string $code, string $summary): void
     {
-        $this->db->pdo()->prepare('UPDATE runs SET state = ?, error_code = ?, error_summary = ?, completed_at = ? WHERE id = ?')
+        $this->db->pdo()->prepare("UPDATE runs SET state = ?, error_code = ?, error_summary = ?, completed_at = ? WHERE id = ? AND state <> 'cancelled'")
             ->execute([RunState::FAILED, $code, $summary, $this->db->now(), $runId]);
     }
 }

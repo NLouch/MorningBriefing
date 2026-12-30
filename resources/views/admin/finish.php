@@ -21,7 +21,7 @@ $ep = $fn['episode'];
             <progress max="<?= (int) $fn['progress']['total'] ?>" value="<?= (int) $fn['progress']['done'] ?>" aria-label="Finishing progress"></progress>
             <button type="submit" class="text-btn">Continue</button>
         </form>
-        <p class="muted-admin">Keep this page open. If you leave, reopen the run inspector to continue.</p>
+        <p class="muted-admin"><?= ($automatic['state'] ?? '') === 'active' ? 'The cron job is carrying this run forward. You can close this page.' : 'Keep this page open. If you leave, reopen the run inspector to continue.' ?></p>
     <?php elseif ($fj['state'] === 'failed'): ?>
         <p class="error" role="alert"><?= $e((string) $fj['error_summary']) ?></p>
         <p>Spent on finishing <?= $e($fnMoney($fn['spent'])) ?>.</p>
