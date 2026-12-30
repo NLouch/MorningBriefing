@@ -103,9 +103,8 @@ final class BackupService
             'sha256' => $sha,
             'bytes' => strlen($blob),
             'format' => str_starts_with($blob, self::AES_MARKER) ? 'aes-256-gcm-v2' : 'sodium-secretbox-v1',
-            'offhost' => false,
-            'disaster_recovery' => false,
-            'note' => 'Local encrypted backup only. Off-host destination is deferred.',
+            'local_only' => true,
+            'note' => 'Local encrypted backup on this Hostinger account.',
         ];
         $manifestName = 'manifests/' . basename($name) . '.json';
         $this->store->writeAtomic($manifestName, json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) ?: '{}');
