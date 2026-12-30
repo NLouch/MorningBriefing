@@ -31,7 +31,7 @@ final class AutomationService
         'active' => 'In progress', 'published' => 'Published', 'held' => 'Held for review', 'failed' => 'Failed',
         'budget' => 'Stopped by budget', 'quiet' => 'Quiet day', 'cancelled' => 'Cancelled', 'missed' => 'Missed',
     ];
-    public const STAGES = ['ingest' => 'Collecting and selecting stories', 'draft' => 'Research and script', 'audio' => 'Voicing audio', 'finish' => 'Mastering, cover art and checks', 'publish' => 'Publishing', 'done' => 'Finished'];
+    public const STAGES = ['ingest' => 'Collecting and selecting stories', 'filter' => 'Filtering deals and adverts', 'draft' => 'Research and script', 'audio' => 'Voicing audio', 'finish' => 'Mastering, cover art and checks', 'publish' => 'Publishing', 'done' => 'Finished'];
 
     public function __construct(
         private readonly Database $db,
@@ -50,6 +50,7 @@ final class AutomationService
         private readonly Clock $clock,
         private readonly Logger $logger,
         private readonly string $appKey,
+        private readonly ?DealFilterService $deals = null,
     ) {
     }
 
@@ -376,11 +377,49 @@ final class AutomationService
         return $steps;
     }
 
+    /** @param array<string, mixed> $a @param array<string, mixed> $run */
+    private function advanceFilter(array $a, array $run): void
+    {
+        $this->stage($a, 'filter');
+        $row = $this->deals->forRun((int) $run['id']);
+        if ($row === null) {
+            return;
+        }
+        if (in_array($row['state'], ['pending', 'failed'], true)) {
+            if ($row['state'] === 'failed') {
+                $this->stop($a, (string) $row['error_summary']);
+                return;
+            }
+            $quote = $this->deals->quote($run);
+            if (!$quote['allowed']) {
+                $this->stop($a, implode(' ', $quote['reasons']));
+                return;
+            }
+            $result = $this->deals->confirm($run, (int) $a['owner_id'], $quote['token']);
+            if (!$result['ok']) {
+                $this->stop($a, (string) $result['error']);
+            }
+            return;
+        }
+        if ($row['state'] === 'active') {
+            $this->deals->advance($run);
+            $row = $this->deals->forRun((int) $run['id']);
+            if (($row['state'] ?? '') === 'failed') {
+                $this->stop($a, (string) $row['error_summary']);
+                return;
+            }
+        }
+        if (($row['state'] ?? '') === 'done') {
+            $this->worker->runFor((int) $run['id'], 20);
+        }
+    }
+
     private function worstCase(array $a): int
     {
         $runId = (int) $a['run_id'];
         return match ($a['stage']) {
             'ingest' => 40,
+            'filter' => 45,
             'draft' => 45,
             'audio' => 60,
             'finish' => match ($this->finish->forRun($runId)['step'] ?? '') {
@@ -397,6 +436,7 @@ final class AutomationService
         $id = (int) $a['run_id'];
         $row = $this->db->pdo()->query("SELECT
             (SELECT CONCAT(state, current_stage) FROM runs WHERE id = {$id}) AS r,
+            (SELECT CONCAT(state, round) FROM deal_filters WHERE run_id = {$id}) AS df,
             (SELECT COUNT(*) FROM stage_runs WHERE run_id = {$id} AND state = 'succeeded') AS s,
             (SELECT CONCAT(state, stage, MD5(plan_json)) FROM live_drafts WHERE run_id = {$id}) AS d,
             (SELECT GROUP_CONCAT(c.state) FROM live_draft_calls c JOIN live_drafts d ON d.id = c.draft_id WHERE d.run_id = {$id}) AS dc,
@@ -430,6 +470,10 @@ final class AutomationService
             $this->db->pdo()->prepare("UPDATE stage_runs SET state = 'pending', lease_token = NULL, lease_until = NULL WHERE run_id = ? AND state = 'running' AND lease_until < UTC_TIMESTAMP(6)")->execute([$runId]);
             $this->worker->runFor($runId, 20);
             $run = $this->run($runId);
+            if ($this->deals !== null && $this->deals->waiting($runId)) {
+                $this->advanceFilter($a, $run);
+                $run = $this->run($runId);
+            }
             if (in_array($run['state'], [RunState::QUEUED, RunState::RUNNING, RunState::WAITING_RETRY], true)) {
                 return;
             }
@@ -648,14 +692,14 @@ final class AutomationService
         $pdo = $this->db->pdo();
         $ids = $only !== null ? [$only] : array_map('intval', $pdo->query("SELECT run_id FROM automatic_runs WHERE state = 'cancelled' AND run_id IS NOT NULL ORDER BY id DESC LIMIT 10")->fetchAll(\PDO::FETCH_COLUMN));
         foreach ($ids as $runId) {
-            $busy = $pdo->query("SELECT (SELECT COUNT(*) FROM live_drafts WHERE run_id = {$runId} AND lease_until > UTC_TIMESTAMP(6)) + (SELECT COUNT(*) FROM live_audio WHERE run_id = {$runId} AND lease_until > UTC_TIMESTAMP(6)) + (SELECT COUNT(*) FROM live_finishes WHERE run_id = {$runId} AND lease_until > UTC_TIMESTAMP(6))")->fetchColumn();
+            $busy = $pdo->query("SELECT (SELECT COUNT(*) FROM live_drafts WHERE run_id = {$runId} AND lease_until > UTC_TIMESTAMP(6)) + (SELECT COUNT(*) FROM live_audio WHERE run_id = {$runId} AND lease_until > UTC_TIMESTAMP(6)) + (SELECT COUNT(*) FROM live_finishes WHERE run_id = {$runId} AND lease_until > UTC_TIMESTAMP(6)) + (SELECT COUNT(*) FROM deal_filters WHERE run_id = {$runId} AND lease_until > UTC_TIMESTAMP(6))")->fetchColumn();
             if ((int) $busy > 0) {
                 continue;
             }
             foreach ($pdo->query("SELECT id, predicted_cost_micros FROM provider_requests WHERE run_id = {$runId} AND status = 'reserved'")->fetchAll() as $r) {
                 $this->gate->settle((int) $r['id'], (int) $r['predicted_cost_micros'], ['assumed' => true], 'Run cancelled while a call was open; the reserved amount is counted as spent.');
             }
-            foreach (['live_drafts', 'live_audio', 'live_finishes'] as $table) {
+            foreach (['live_drafts', 'live_audio', 'live_finishes', 'deal_filters'] as $table) {
                 $pdo->prepare("UPDATE {$table} SET state = 'failed', error_summary = 'Cancelled by the owner.', updated_at = ? WHERE run_id = ? AND state = 'active'")->execute([$this->db->now(), $runId]);
             }
         }

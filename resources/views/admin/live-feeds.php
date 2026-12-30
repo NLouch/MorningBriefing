@@ -13,7 +13,7 @@
     <?php if (!empty($automatic)): ?>
     <p>This scheduled run is produced automatically from your enabled news feeds, covering the <?= (int) $automatic['hours_back'] ?> <?= (int) $automatic['hours_back'] === 1 ? 'hour' : 'hours' ?> before its cutoff. Each paid step stays within your budget limits.</p>
     <?php else: ?>
-    <p>This run only goes as far as selection on its own. It ingests your enabled news feeds, then clusters and scores their stories without spending. Paid OpenAI research and scripting run only after you confirm them. Review audio is made only after a separate confirmation. Publication stays off and no episode is created.</p>
+    <p>This run only goes as far as selection on its own. It ingests your enabled news feeds, then clusters and scores their stories. If the deal and advert filter is on, selection waits until you review its cost and confirm it. Paid OpenAI research and scripting run only after you confirm them. Review audio is made only after a separate confirmation. Publication stays off and no episode is created.</p>
     <?php endif; ?>
     <?php if ($cutoff !== null): ?>
         <p class="muted-admin">News cutoff for this run: <?= $e($cutoff->format('D j M Y H:i')) ?> UK time. <?= !empty($automatic) ? 'It uses this scheduled run\'s cutoff.' : ($earlyCutoff

@@ -1,6 +1,6 @@
 # Remaining after this slice
 
-This slice adds custom scheduled runs, cron-driven automatic production of live episodes, background feed collection, story memory across runs, email notifications and clearer CloudConvert errors.
+This slice adds an optional AI filter for deals, sales, discounts, sponsored posts and adverts. It is off by default, can be overridden per feed, quotes its cost before a manual run, caches each article, and leaves filtered items visible so one can be included before research.
 
 Still required before release:
 
@@ -13,3 +13,4 @@ Still required before release:
 - Wider Brave search after credentials, budget and setup
 - Off-host encrypted backup destination and staging restore rehearsal
 - Full A01–A18 acceptance evidence
+- Turn the deal filter on for Neowin, or globally, after checking one live run on staging
